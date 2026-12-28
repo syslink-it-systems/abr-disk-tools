@@ -30,16 +30,20 @@ struct NetworkError : std::runtime_error {
 };
 
 // While it lives, this thread opens files in the network with the account given; without one, with the machine's own.
-// Files on the machine itself are opened as before. Throws NetworkError.
+// share is the one to be opened, or empty for listing the shares of the server. Throws NetworkError.
 class NetworkSignIn {
 public:
-    NetworkSignIn(const std::string& server, const std::string& username, const std::string& password);
+    NetworkSignIn(const std::string& server, const std::string& share, const std::string& username,
+                  const std::string& password);
     ~NetworkSignIn();
     NetworkSignIn(const NetworkSignIn&) = delete;
     NetworkSignIn& operator=(const NetworkSignIn&) = delete;
 
 private:
+    void end();
+
     HANDLE token_ = nullptr;
+    std::wstring connection_;
 };
 
 // \\server\share\folder as Windows opens it whatever its length: \\?\UNC\server\share\folder.

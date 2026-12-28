@@ -75,7 +75,7 @@ add_executable(abr-agent
     src/windows_util.cpp
     src/abr-agent.rc)
 target_link_libraries(abr-agent PRIVATE abr-agent-protocol winhttp crypt32 advapi32 shell32 ole32 bcrypt
-                      netapi32 ws2_32 iphlpapi)
+                      netapi32 mpr ws2_32 iphlpapi)
 target_compile_definitions(abr-agent PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 if(MINGW)
     # wmain, and no MinGW runtime DLLs to ship beside the service.

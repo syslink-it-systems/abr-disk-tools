@@ -9,6 +9,7 @@
 
 #include <iphlpapi.h>
 #include <lm.h>
+#include <winnetwk.h>
 #include <ws2tcpip.h>
 
 #include <algorithm>
@@ -324,7 +325,8 @@ NetworkError networkError(const std::string& what, DWORD error) {
     return NetworkError(codeOf(error), what + ": " + errorText(error));
 }
 
-NetworkSignIn::NetworkSignIn(const std::string& server, const std::string& username, const std::string& password) {
+NetworkSignIn::NetworkSignIn(const std::string& server, const std::string& share, const std::string& username,
+                             const std::string& password) {
     if (username.empty()) {
         return;
     }
@@ -332,24 +334,47 @@ NetworkSignIn::NetworkSignIn(const std::string& server, const std::string& usern
     const bool whole = account.user.find('@') != std::string::npos;
     // An account without a domain is one of the file server's own
     const std::wstring domain = widen(account.domain.empty() ? server : account.domain);
-    // NEW_CREDENTIALS checks nothing yet: the account is used for the network alone, and the file server decides
+    // A sign-in session of its own, so that connections the machine has to the file server with other accounts do not
+    // get in the way; it checks nothing yet
     if (!LogonUserW(widen(account.user).c_str(), whole ? nullptr : domain.c_str(), widen(password).c_str(),
                     LOGON32_LOGON_NEW_CREDENTIALS, LOGON32_PROVIDER_WINNT50, &token_)) {
         throw networkError("The account " + username + " cannot be used", GetLastError());
     }
     if (!ImpersonateLoggedOnUser(token_)) {
         const DWORD error = GetLastError();
-        CloseHandle(token_);
-        token_ = nullptr;
+        end();
         throw networkError("The account " + username + " cannot be used", error);
     }
+    // Connecting with the account by name: to a share on this very machine, Windows would otherwise go with the account
+    // the agent runs as. The file server decides here
+    const std::wstring name = L"\\\\" + widen(server) + L"\\" + (share.empty() ? L"IPC$" : widen(share));
+    const std::wstring user = whole ? widen(account.user) : domain + L"\\" + widen(account.user);
+    NETRESOURCEW target{};
+    target.dwType = share.empty() ? RESOURCETYPE_ANY : RESOURCETYPE_DISK;
+    target.lpRemoteName = const_cast<LPWSTR>(name.c_str());
+    const DWORD error = WNetAddConnection2W(&target, widen(password).c_str(), user.c_str(), CONNECT_TEMPORARY);
+    if (error != NO_ERROR) {
+        end();
+        throw networkError(narrow(name) + " cannot be opened with the account " + username, error);
+    }
+    connection_ = name;
 }
 
 NetworkSignIn::~NetworkSignIn() {
-    if (token_ != nullptr) {
-        RevertToSelf();
-        CloseHandle(token_);
+    end();
+}
+
+void NetworkSignIn::end() {
+    if (token_ == nullptr) {
+        return;
     }
+    if (!connection_.empty()) {
+        // Not by force: a file opened meanwhile stays open, and its connection with it
+        WNetCancelConnection2W(connection_.c_str(), 0, FALSE);
+    }
+    RevertToSelf();
+    CloseHandle(token_);
+    token_ = nullptr;
 }
 
 std::wstring longNetworkPath(const std::string& path) {
@@ -365,7 +390,7 @@ std::vector<NetworkEntry> browseNetwork(const std::string& path, const std::stri
     if (parts.empty()) {
         throw NetworkError("invalid", path + " is not a place in the network");
     }
-    const NetworkSignIn signIn(parts[0], username, password);
+    const NetworkSignIn signIn(parts[0], parts.size() > 1 ? parts[1] : "", username, password);
     return parts.size() == 1 ? listShares(parts[0]) : listFolders(joined(parts));
 }
 
@@ -374,7 +399,7 @@ void makeNetworkFolder(const std::string& path, const std::string& username, con
     if (parts.size() < 3) {
         throw NetworkError("invalid", path + " is not a folder in a share");
     }
-    const NetworkSignIn signIn(parts[0], username, password);
+    const NetworkSignIn signIn(parts[0], parts[1], username, password);
     if (!CreateDirectoryW(longNetworkPath(joined(parts)).c_str(), nullptr)) {
         throw networkError("The folder " + path + " cannot be made", GetLastError());
     }

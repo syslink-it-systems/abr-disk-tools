@@ -147,17 +147,6 @@ async def checks(server: Server, folder: Path, source: Path) -> None:
     names = [entry["name"] for entry in shares["entries"]]
     assert SHARE in names and not [name for name in names if name.endswith("$")], names
 
-    print("DIAG list:", await server.ask("browse", path=f"\\\\{host}\\{SHARE}", **me))
-    print("DIAG list wrong:", wrong)
-    for command in (
-        f'icacls "{folder}"', f"net share {SHARE}", f"net user {USER}", "whoami /all",
-        f"net use \\\\{host}\\{SHARE} {PASSWORD} /user:{socket.gethostname()}\\{USER}",
-        f"mkdir \\\\{host}\\{SHARE}\\native", f'icacls "\\\\{host}\\{SHARE}"', f"net use \\\\{host}\\{SHARE} /delete /y",
-    ):
-        done = subprocess.run(command, shell=True, capture_output=True, text=True, errors="replace")
-        print("DIAG", command.replace(PASSWORD, "***"), done.returncode, done.stdout[-1800:], done.stderr)
-    print("DIAG ascii:", await server.ask("make_folder", path=f"\\\\{host}\\{SHARE}\\plain", **me))
-    print("DIAG local:", os.listdir(folder), flush=True)
     made = await server.ask("make_folder", path=f"\\\\{host}\\{SHARE}\\PCs für Büro", **me)
     assert made["ok"], made
     again = await server.ask("make_folder", path=f"\\\\{host}\\{SHARE}\\PCs für Büro", **me)

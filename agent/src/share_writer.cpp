@@ -26,7 +26,7 @@ ShareWriter::ShareWriter(const BackupOrder::Storage& storage) : name_(storage.pa
         throw NetworkError("invalid", storage.path + " is not a share");
     }
     // Only to open the file: what is written through its handle goes with the account it was opened with
-    const NetworkSignIn signIn(parts[0], storage.username, storage.password);
+    const NetworkSignIn signIn(parts[0], parts[1], storage.username, storage.password);
     file_ = CreateFileW(longNetworkPath(name_).c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE,
                         nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file_ == INVALID_HANDLE_VALUE) {
