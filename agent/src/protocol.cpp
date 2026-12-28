@@ -207,6 +207,14 @@ std::vector<BackupOrder> parseOrders(const std::string& body) {
             order.baseSize = size > 0 ? static_cast<std::uint64_t>(size) : 0;
             order.baseSha256 = base->stringAt("sha256").value_or("");
         }
+        if (const json::Value* storage = item.find("storage")) {
+            order.storage = {storage->stringAt("path").value_or(""), storage->stringAt("file").value_or(""),
+                             storage->stringAt("username").value_or(""), storage->stringAt("password").value_or("")};
+            if (networkPathParts(order.storage.path).size() < 2 || order.storage.file.empty() ||
+                order.storage.file.find_first_of("\\/:") != std::string::npos) {
+                order.storage = {};
+            }
+        }
         if (!order.id.empty() && !order.paths.empty()) {
             found.push_back(std::move(order));
         }
@@ -245,7 +253,97 @@ std::string finishBody(const std::string& agentId, const std::string& agentKey, 
         {"archive_bytes", report.archiveBytes},
         {"archive_sha256", report.archiveSha256},
     };
+    if (report.storedBytes > 0) {
+        body["stored_bytes"] = report.storedBytes;
+    }
+    if (!report.storageProblem.empty()) {
+        body["storage_problem"] = report.storageProblem;
+    }
     return json::write(json::Value(std::move(body)));
+}
+
+std::string progressBody(const std::string& agentId, const std::string& agentKey, std::uint64_t writtenBytes) {
+    const json::Object body{{"agent_id", agentId}, {"agent_key", agentKey}, {"written_bytes", writtenBytes}};
+    return json::write(json::Value(body));
+}
+
+std::string contentsLine(char kind, const std::string& size, const std::string& time, const std::string& offset,
+                         const std::string& name) {
+    return std::string(1, kind) + "\t" + size + "\t" + time + "\t" + offset + "\t" + name + "\n";
+}
+
+std::string helloMessage(const std::string& agentId, const std::string& agentKey, const std::string& stream) {
+    json::Object hello{{"agent_id", agentId}, {"agent_key", agentKey}};
+    if (!stream.empty()) {
+        hello["stream"] = stream;
+    }
+    return json::write(json::Value(std::move(hello)));
+}
+
+std::optional<ChannelRequest> parseChannelRequest(const std::string& text) {
+    const auto value = tryParse(text);
+    if (!value || value->stringAt("op").value_or("").empty()) {
+        return std::nullopt;
+    }
+    ChannelRequest request;
+    request.operation = *value->stringAt("op");
+    request.id = value->stringAt("id").value_or("");
+    request.host = value->stringAt("host").value_or("");
+    const double port = value->numberAt("port").value_or(0);
+    request.port = port >= 1 && port <= 65535 ? static_cast<int>(port) : 0;
+    request.path = value->stringAt("path").value_or("");
+    request.username = value->stringAt("username").value_or("");
+    request.password = value->stringAt("password").value_or("");
+    return request;
+}
+
+std::string channelAnswer(const std::string& id, const std::vector<NetworkEntry>& entries) {
+    json::Array list;
+    for (const auto& entry : entries) {
+        json::Object item{{"name", entry.name}, {"kind", entry.kind}, {"path", entry.path}};
+        if (!entry.address.empty()) {
+            item["address"] = entry.address;
+        }
+        if (!entry.comment.empty()) {
+            item["comment"] = entry.comment;
+        }
+        list.emplace_back(std::move(item));
+    }
+    return json::write(json::Value(json::Object{{"id", id}, {"ok", true}, {"entries", std::move(list)}}));
+}
+
+std::string channelRefusal(const std::string& id, const std::string& code, const std::string& message) {
+    return json::write(json::Value(json::Object{{"id", id}, {"ok", false}, {"code", code}, {"message", message}}));
+}
+
+std::vector<std::string> networkPathParts(const std::string& path) {
+    if (!path.starts_with("\\\\")) {
+        return {};
+    }
+    std::vector<std::string> parts;
+    std::string part;
+    for (std::size_t at = 2; at <= path.size(); ++at) {
+        if (at < path.size() && path[at] != '\\') {
+            part += path[at];
+            continue;
+        }
+        if (part == "." || part == ".." || part == "?" || part.find_first_of("/:*?\"<>|") != std::string::npos) {
+            return {};
+        }
+        if (!part.empty()) {
+            parts.push_back(part);
+        }
+        part.clear();
+    }
+    return parts;
+}
+
+Account splitAccount(const std::string& username) {
+    const std::size_t slash = username.find('\\');
+    if (slash == std::string::npos) {
+        return {"", username};
+    }
+    return {username.substr(0, slash), username.substr(slash + 1)};
 }
 
 std::vector<RestoreOrder> parseRestoreOrders(const std::string& body) {

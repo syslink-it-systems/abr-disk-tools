@@ -11,6 +11,12 @@ cherry-pick.
 `abr-vmdk-tool` runs on Windows as well as on Linux.
 `abr-nbd-tool` and `nbdkit-abr-plugin` back up and restore the disks of Proxmox VE VMs over NBD.
 
+### Added
+
+- `abr-agent` 1.5.0 is a backup server's way into the network the machine is in, for a server on the internet. It keeps a
+  WebSocket open to the server's HTTPS port, lists file servers, shares and folders for it, and carries connections to
+  addresses there. It writes a file backup straight to a share in its network, not over the internet and back.
+
 ### Changed
 
 - `backup` and `copy` send a backup to a repository on an SMB or NFS share while they write it, no more than 64 MiB behind,

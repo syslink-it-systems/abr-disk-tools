@@ -374,7 +374,62 @@ void proofsAreAskedFor() {
     check(parseProofSignature(R"({"signature":"BB"})").empty(), "a short signature");
 }
 
+void sharesAreWrittenToOnRequest() {
+    const auto orders = parseOrders(R"({"orders":[
+        {"id":"o1","type":"file-backup","paths":["C:\\Users"],"storage":{"path":"\\\\nas\\backups\\.abr-files",
+         "file":".a.tar.partial","username":"CORP\\me","password":"p"}},
+        {"id":"o2","type":"file-backup","paths":["C:\\Users"],"storage":{"path":"C:\\Windows","file":"a"}},
+        {"id":"o3","type":"file-backup","paths":["C:\\Users"],"storage":{"path":"\\\\nas\\backups","file":"..\\a"}}]})");
+    check(orders.size() == 3, "orders with storage");
+    if (orders.size() == 3) {
+        check(orders[0].storage.path == "\\\\nas\\backups\\.abr-files" && orders[0].storage.file == ".a.tar.partial" &&
+                  orders[0].storage.username == "CORP\\me" && orders[0].storage.password == "p", "the storage");
+        check(orders[1].storage.path.empty() && orders[2].storage.path.empty(), "storage that is no share");
+    }
+    BackupReport report;
+    check(json::parse(finishBody("a", "k", report)).find("stored_bytes") == nullptr, "nothing stored");
+    report.storedBytes = 6'000'000'000ULL;
+    report.storageProblem = "why";
+    const auto body = json::parse(finishBody("a", "k", report));
+    check(body.numberAt("stored_bytes") == 6'000'000'000.0 && body.stringAt("storage_problem") == "why", "what was stored");
+    check(json::parse(progressBody("a", "k", 7)).numberAt("written_bytes") == 7.0, "progress");
+    check(contentsLine('f', "5", "1.5", "1536", "C/a b") == "f\t5\t1.5\t1536\tC/a b\n", "a line of contents");
+}
+
+void channelMessagesAreRead() {
+    const auto connect = parseChannelRequest(R"({"op":"connect","id":"s1","host":"nas","port":445})");
+    check(connect && connect->operation == "connect" && connect->id == "s1" && connect->host == "nas" && connect->port == 445,
+          "a request to connect");
+    const auto browse = parseChannelRequest(R"({"op":"browse","id":"b","path":"\\\\nas","username":"me","password":"p"})");
+    check(browse && browse->path == "\\\\nas" && browse->username == "me" && browse->password == "p", "a request to browse");
+    check(parseChannelRequest(R"({"op":"connect","id":"s","host":"nas","port":70000})")->port == 0, "a port that is none");
+    check(!parseChannelRequest("[]") && !parseChannelRequest("no") && !parseChannelRequest(R"({"id":"x"})"), "no requests");
+
+    const auto hello = json::parse(helloMessage("a", "k"));
+    check(hello.stringAt("agent_key") == "k" && hello.find("stream") == nullptr, "the hello of a channel");
+    check(json::parse(helloMessage("a", "k", "s1")).stringAt("stream") == "s1", "the hello of a tunnel");
+    const auto answer = json::parse(channelAnswer("b", {{"nas", "server", "\\\\nas", "192.168.2.5", ""}}));
+    const auto& entry = answer.find("entries")->asArray().at(0);
+    check(answer.find("ok")->asBool() && entry.stringAt("address") == "192.168.2.5" && entry.find("comment") == nullptr,
+          "an answer");
+    const auto refusal = json::parse(channelRefusal("b", "sign_in", "no"));
+    check(!refusal.find("ok")->asBool() && refusal.stringAt("code") == "sign_in", "a refusal");
+}
+
+void networkPathsAreChecked() {
+    using Parts = std::vector<std::string>;
+    check(networkPathParts("\\\\nas\\share\\a b\\") == Parts{"nas", "share", "a b"}, "a network path");
+    for (const char* bad : {"", "nas", "C:\\x", "\\\\nas\\s\\..\\x", "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "\\\\nas/share"}) {
+        check(networkPathParts(bad).empty(), std::string("no network path: ") + bad);
+    }
+    check(splitAccount("CORP\\me").domain == "CORP" && splitAccount("CORP\\me").user == "me", "an account with a domain");
+    check(splitAccount("me@corp").domain.empty() && splitAccount("me@corp").user == "me@corp", "an account with an at sign");
+}
+
 int main() {
+    sharesAreWrittenToOnRequest();
+    channelMessagesAreRead();
+    networkPathsAreChecked();
     serversIntroduceThemselves();
     addressesAreTriedInOrder();
     proofsAreAskedFor();
