@@ -29,7 +29,8 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-USER, PASSWORD, SHARE = "abrtest", "Abr-" + secrets.token_hex(8) + "!", "abrtest"
+USER, SHARE = "abrtest", "abrtest"
+PASSWORD = "Ab1!" + secrets.token_hex(5)  # net user asks a question about one longer than 14 characters
 KEY = "test-agent-key"
 
 
