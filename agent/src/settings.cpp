@@ -11,10 +11,14 @@
 
 #include <stdexcept>
 #include <vector>
+#include <mutex>
 
 namespace abr::agent {
 
 namespace {
+
+// The reports and the channel (channel.h) each read and write the identity on a thread of their own.
+std::mutex g_identityMutex;
 
 constexpr wchar_t SETTINGS_KEY[] = L"SOFTWARE\\AltaStor\\Agent";
 
@@ -175,6 +179,7 @@ void forgetToken() {
 }
 
 std::optional<Identity> loadIdentity() {
+    std::lock_guard lock(g_identityMutex);
     const std::string content = readFile(statePath());
     if (content.empty()) {
         return std::nullopt;
@@ -205,6 +210,7 @@ std::optional<Identity> loadIdentity() {
 }
 
 void saveIdentity(const Identity& identity) {
+    std::lock_guard lock(g_identityMutex);
     json::Array urls;
     for (const auto& url : identity.serverUrls) {
         urls.emplace_back(url);
@@ -222,6 +228,7 @@ void saveIdentity(const Identity& identity) {
 }
 
 void forgetIdentity() {
+    std::lock_guard lock(g_identityMutex);
     DeleteFileW(statePath().c_str());
 }
 

@@ -68,6 +68,29 @@ folders when a file-backup job of the server asks for it, whole or only what cha
   program holds open cannot be replaced and is named too.
 - At the end the agent checks the archive's SHA-256 and reports to `/agent/v1/restores/<id>/finish`.
 
+## The server's way into the network
+
+- From 1.5.0 on the agent keeps a WebSocket open to `/agent/v1/channel`, at the same address and port as every other
+  request and with the same check of the certificate. A backup server on the internet reaches the network the machine
+  is in through it; nothing has to be opened in that network's firewall, and nothing listens on the machine.
+- Over it the server asks for one thing at a time, in JSON: `browse` (the file servers in the machine's networks, the
+  shares of one, the folders of a share), `make_folder`, and `connect` to a host and port as the machine sees them.
+- For each `connect` the agent makes the TCP connection and opens a second WebSocket, `/agent/v1/tunnel`, that carries
+  its bytes both ways. The server mounts a NAS through one, for one.
+- File servers are found by trying port 445 of the addresses around the machine's own IPv4 addresses (the last number
+  of each, in at most four networks); others are typed in. A share is opened with the account the server gives, which is
+  used for the network alone and not stored on the machine.
+- The server may connect to anything the machine reaches. It could write any file on the machine before, by a restore:
+  an agent belongs to its server.
+- A channel that is interrupted is opened again after 5 seconds, then at growing intervals up to a minute. Tunnels that
+  are open go on.
+
+An order of a file backup may name `storage`: a share in the machine's network, a file name and the account. The agent
+then writes the archive there itself, in pieces of 4 MiB, and sends the server the archive's list of contents in the
+parts instead: a line for each entry with its kind, size, time, where its data begins and its name. It says how far it
+is at `/agent/v1/orders/<id>/progress`, whose answer also tells it that the session was stopped. When the share cannot
+be opened, the archive goes to the server as before, and the report says why.
+
 ## Installing
 
 **Inventory, Windows Client / Server, Download agent** in the console downloads an `abr-agent.msi` with the server,
@@ -108,14 +131,20 @@ The JSON, the protocol, the tar archive and the exclusions are the same on every
 cmake -S agent -B build-agent-linux -G Ninja && cmake --build build-agent-linux && ctest --test-dir build-agent-linux
 ```
 
+The rest is tested on Windows itself, by `.github/workflows/agent-windows.yml`: `test/windows_network_test.py` plays the
+server, makes an account and a share, and has the agent list the share, connect and write a backup there.
+
 ## Layout
 
 | File | What |
 | --- | --- |
 | `src/main.cpp` | the service and the commands |
 | `src/agent_loop.cpp` | sign-up and the reports, with retries |
-| `src/https.cpp` | WinHTTP, the certificate pin |
-| `src/server_proof.cpp` | the server's proof that a new certificate is its own |
+| `src/https.cpp`, `src/websocket.cpp` | WinHTTP, the certificate pin |
+| `src/channel.cpp` | the server's way into the network: its requests, the tunnels |
+| `src/lan.cpp` | file servers, shares, folders and connections in the network |
+| `src/share_writer.cpp` | an archive written to a share |
+| `src/server_proof.cpp`, `src/server_follow.cpp` | the server's proof that a new certificate is its own |
 | `src/settings.cpp` | the registry settings, the DPAPI-protected identity |
 | `src/machine_info.cpp` | MachineGuid, names, Windows version, fixed volumes |
 | `src/file_backup.cpp` | a file-backup order: the walk, the reading, the parts |
@@ -125,3 +154,4 @@ cmake -S agent -B build-agent-linux -G Ninja && cmake --build build-agent-linux 
 | `src/tar.cpp`, `src/file_rules.cpp` | the archive's headers and reading, restore paths and the exclusions, on any system |
 | `installer/abr-agent.wxs` | the MSI |
 | `test/protocol_test.cpp` | tests of the messages, the archive and the exclusions |
+| `test/windows_network_test.py` | the network, on Windows |

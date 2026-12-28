@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright © 2026 Norvitex OÜ (AltaStor.com)
 
+#include "lan.h" // before windows.h, for winsock2.h
+
 #include "file_backup.h"
 
 #include "base_index.h"
 #include "file_rules.h"
 #include "sha256.h"
+#include "share_writer.h"
 #include "tar.h"
 #include "windows_util.h"
 
@@ -24,6 +27,8 @@ constexpr DWORD READ_CHUNK = 1u << 20;
 // folders that hold little.
 constexpr ULONGLONG FLUSH_AFTER_MS = 60'000;
 constexpr int SEND_ATTEMPTS = 6;
+// How often the server hears how far an archive that goes to a share has come
+constexpr ULONGLONG PROGRESS_EVERY_MS = 10'000;
 // Files that are only in the cloud (OneDrive and the like): reading them would download them first.
 constexpr DWORD CLOUD_ONLY = FILE_ATTRIBUTE_OFFLINE | 0x00040000 /* RECALL_ON_OPEN */ | 0x00400000 /* RECALL_ON_DATA_ACCESS */;
 
@@ -135,6 +140,102 @@ UnixTime unixTime(const FILETIME& time) {
             static_cast<std::uint32_t>(value.QuadPart % 10'000'000ULL)};
 }
 
+// Where the archive goes: in parts to the server, or, for an order with storage, to a file there, with its list of
+// contents going to the server in its place.
+class Archive {
+public:
+    Archive(const HttpsClient& client, const Identity& identity, const BackupOrder& order, HANDLE stopEvent)
+        : client_(client), identity_(identity), order_(order), uploader_(client, identity, order, stopEvent),
+          lastProgress_(GetTickCount64()) {
+        if (order.storage.path.empty()) {
+            return;
+        }
+        try {
+            writer_.emplace(order.storage);
+            logLine("File backup " + order.id + " writes to " + order.storage.path + ".");
+        } catch (const NetworkError& error) {
+            storageProblem_ = error.what();
+            logLine("File backup " + order.id + " goes through the server: " + storageProblem_);
+        }
+    }
+
+    void write(const char* data, std::size_t size) {
+        if (!writer_) {
+            uploader_.write(data, size);
+            return;
+        }
+        writer_->write(data, size);
+        // Also within a file: one of many gigabytes takes a slow file server hours
+        noteProgress();
+    }
+    void write(const std::string& data) { write(data.data(), data.size()); }
+
+    void addFolder(const std::string& name, const UnixTime& time) {
+        write(tar::folderHeader(name, time.seconds, time.ticks));
+        list('d', "", tar::timeText(time.seconds, time.ticks), "", name);
+    }
+    void beginFile(const std::string& name, std::uint64_t size, const UnixTime& time) {
+        write(tar::fileHeader(name, size, time.seconds, time.ticks));
+        list('f', std::to_string(size), tar::timeText(time.seconds, time.ticks),
+             writer_ ? std::to_string(writer_->total()) : "", name);
+    }
+    void addChange(char kind, const std::string& name) { list(kind, "", "", "", name); }
+
+    void keepAlive() {
+        uploader_.keepAlive();
+        noteProgress();
+    }
+
+    void finish() {
+        if (writer_) {
+            writer_->finish();
+        }
+        uploader_.finish();
+    }
+
+    void fill(BackupReport& report) {
+        report.archiveBytes = uploader_.total();
+        report.archiveSha256 = uploader_.digest();
+        report.storedBytes = writer_ ? writer_->total() : 0;
+        report.storageProblem = storageProblem_;
+    }
+
+private:
+    void list(char kind, const std::string& size, const std::string& time, const std::string& offset,
+              const std::string& name) {
+        if (writer_) {
+            uploader_.write(contentsLine(kind, size, time, offset, name));
+        }
+    }
+
+    // Tells the server how far the archive is, and learns from its answer when the session was stopped.
+    void noteProgress() {
+        if (!writer_ || GetTickCount64() - lastProgress_ < PROGRESS_EVERY_MS) {
+            return;
+        }
+        try {
+            const HttpResponse response =
+                client_.postJson("/agent/v1/orders/" + order_.id + "/progress",
+                                 progressBody(identity_.agentId, identity_.agentKey, writer_->total()));
+            if (response.status == 404 || response.status == 409) {
+                throw OrderCancelled("HTTP " + std::to_string(response.status) + ": " + errorMessage(response.body));
+            }
+        } catch (const ConnectionError& error) {
+            // The archive does not need the server to be written
+            logLine(std::string("The server was not told how far the backup is: ") + error.what());
+        }
+        lastProgress_ = GetTickCount64();
+    }
+
+    const HttpsClient& client_;
+    const Identity& identity_;
+    const BackupOrder& order_;
+    Uploader uploader_;
+    std::optional<ShareWriter> writer_;
+    std::string storageProblem_;
+    ULONGLONG lastProgress_;
+};
+
 std::uint64_t fileSize(DWORD high, DWORD low) {
     return (static_cast<std::uint64_t>(high) << 32) | low;
 }
@@ -164,8 +265,8 @@ void enableBackupPrivilege() {
 class Backup {
 public:
     // base: what the backup that this one builds on held, or nullptr to send every file.
-    Backup(Uploader& uploader, const BackupOrder& order, BaseIndex* base, HANDLE stopEvent)
-        : uploader_(uploader), order_(order), base_(base), stopEvent_(stopEvent) {
+    Backup(Archive& archive, const BackupOrder& order, BaseIndex* base, HANDLE stopEvent)
+        : archive_(archive), order_(order), base_(base), stopEvent_(stopEvent) {
         report_.usedBase = base != nullptr;
     }
 
@@ -189,8 +290,8 @@ public:
             }
         }
         writeChanges();
-        uploader_.write(tar::end());
-        uploader_.finish();
+        archive_.write(tar::end());
+        archive_.finish();
     }
 
     BackupReport& report() { return report_; }
@@ -200,7 +301,7 @@ private:
         if (WaitForSingleObject(stopEvent_, 0) == WAIT_OBJECT_0) {
             throw ServiceStopping("the agent's service was stopped during the backup");
         }
-        uploader_.keepAlive();
+        archive_.keepAlive();
     }
 
     void skip(const std::string& path, const std::string& message) {
@@ -232,15 +333,17 @@ private:
         if (base_ != nullptr) {
             for (const auto& name : base_->gone()) {
                 text += "R\t" + name + "\n";
+                archive_.addChange('R', name);
                 ++report_.removed;
             }
         }
         for (const auto& name : incomplete_) {
             text += "I\t" + name + "\n";
+            archive_.addChange('I', name);
         }
-        uploader_.write(tar::fileHeader(CHANGES_NAME, text.size(), 0));
-        uploader_.write(text);
-        uploader_.write(tar::padding(text.size()));
+        archive_.write(tar::fileHeader(CHANGES_NAME, text.size(), 0));
+        archive_.write(text);
+        archive_.write(tar::padding(text.size()));
     }
 
     void walk(const std::wstring& root, const FILETIME& rootTime) {
@@ -253,7 +356,7 @@ private:
             const std::string folderText = narrow(folder);
             const std::string folderName = tar::entryName(folderText);
             const UnixTime folderTime = unixTime(time);
-            uploader_.write(tar::folderHeader(folderName, folderTime.seconds, folderTime.ticks));
+            archive_.addFolder(folderName, folderTime);
             keep(folderName);
             ++report_.folders;
 
@@ -337,7 +440,7 @@ private:
             return;
         }
         const auto total = static_cast<std::uint64_t>(size.QuadPart);
-        uploader_.write(tar::fileHeader(name, total, modified.seconds, modified.ticks));
+        archive_.beginFile(name, total, modified);
         std::vector<char> chunk(READ_CHUNK);
         std::uint64_t done = 0;
         std::string problem;
@@ -352,7 +455,7 @@ private:
                 problem = "the file became shorter while it was read";
                 break;
             }
-            uploader_.write(chunk.data(), read);
+            archive_.write(chunk.data(), read);
             done += read;
             if ((done & ((64u << 20) - 1)) < read) {
                 checkStop();
@@ -364,7 +467,7 @@ private:
             std::fill(chunk.begin(), chunk.end(), '\0');
             for (std::uint64_t left = total - done; left > 0;) {
                 const std::size_t take = static_cast<std::size_t>(std::min<std::uint64_t>(left, chunk.size()));
-                uploader_.write(chunk.data(), take);
+                archive_.write(chunk.data(), take);
                 left -= take;
             }
             skip(pathText, "only " + std::to_string(done) + " of " + std::to_string(total) +
@@ -374,10 +477,10 @@ private:
             ++report_.files;
             report_.bytes += total;
         }
-        uploader_.write(tar::padding(total));
+        archive_.write(tar::padding(total));
     }
 
-    Uploader& uploader_;
+    Archive& archive_;
     const BackupOrder& order_;
     BaseIndex* base_;
     HANDLE stopEvent_;
@@ -480,14 +583,13 @@ void runBackupOrder(const HttpsClient& client, const Identity& identity, const B
     BackupReport report;
     try {
         std::optional<BaseIndex> base = fetchBase(client, identity, order, stopEvent);
-        Uploader uploader(client, identity, order, stopEvent);
-        Backup backup(uploader, order, base ? &*base : nullptr, stopEvent);
+        Archive archive(client, identity, order, stopEvent);
+        Backup backup(archive, order, base ? &*base : nullptr, stopEvent);
         try {
             backup.run();
             report = backup.report();
             report.completed = true;
-            report.archiveBytes = uploader.total();
-            report.archiveSha256 = uploader.digest();
+            archive.fill(report);
         } catch (...) {
             report = backup.report();
             throw;

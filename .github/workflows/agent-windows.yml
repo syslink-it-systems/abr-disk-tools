@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Windows agent on a real Windows: what Wine and the tests on Linux do not
+# show, such as signing in to a share and writing a backup to it.
+name: Agent on Windows
+
+on:
+  pull_request:
+    paths: ["agent/**", ".github/workflows/agent-windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -S agent -B build-agent -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_RC_COMPILER=windres
+          cmake --build build-agent
+      - name: Protocol tests
+        run: build-agent/abr-agent-protocol-test.exe
+      - name: The agent in its network
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install --quiet aiohttp
+          python agent/test/windows_network_test.py build-agent/abr-agent.exe

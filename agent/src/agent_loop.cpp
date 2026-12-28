@@ -3,17 +3,19 @@
 
 #include "agent_loop.h"
 
+#include "channel.h"
 #include "file_backup.h"
 #include "file_restore.h"
 #include "https.h"
 #include "machine_info.h"
 #include "protocol.h"
-#include "server_proof.h"
+#include "server_follow.h"
 #include "settings.h"
 #include "windows_util.h"
 
 #include <algorithm>
 #include <optional>
+#include <thread>
 #include <vector>
 
 namespace abr::agent {
@@ -69,22 +71,6 @@ std::optional<Identity> ensureIdentity(const Machine& machine) {
     forgetToken();
     logLine("Signed up at " + settings.serverUrl + " as agent " + identity.agentId + ".");
     return identity;
-}
-
-// Accepts another certificate of the server when it proves that it is its own, and pins that one from then on.
-CertificateCheck followServer(const Identity& identity) {
-    return [identity](const std::string& url, const std::string& seen) {
-        if (!serverProves(url, seen, identity.serverKey)) {
-            return false;
-        }
-        logLine("The server has a new certificate (fingerprint " + seen +
-                ") and proved that it is its own. The agent accepts it from now on.");
-        if (auto current = loadIdentity(); current && current->agentId == identity.agentId) {
-            current->thumbprint = seen;
-            saveIdentity(*current);
-        }
-        return true;
-    };
 }
 
 struct Report {
@@ -176,6 +162,8 @@ Step guardedReport(HANDLE stopEvent) {
 
 void runAgent(HANDLE stopEvent) {
     logLine("SYS-PROTECT agent started.");
+    // On its own thread: a backup keeps this one busy for hours
+    std::thread channel(runChannel, stopEvent);
     int retrySeconds = RETRY_MIN_SECONDS;
     bool reported = false;
     while (true) {
@@ -218,6 +206,7 @@ void runAgent(HANDLE stopEvent) {
             break;
         }
     }
+    channel.join();
     logLine("SYS-PROTECT agent stopped.");
 }
 

@@ -54,6 +54,14 @@ struct BackupOrder {
     // The index of the backup that this one builds on (base_index.h), to fetch from the server; no SHA-256: none.
     std::uint64_t baseSize = 0;
     std::string baseSha256;
+    // Where the agent writes the archive itself, a share in its own network; no path: nowhere. The parts then carry the
+    // archive's list of contents (contentsLine).
+    struct Storage {
+        std::string path; // "\\\\nas\\backups\\.abr-files"
+        std::string file;
+        std::string username;
+        std::string password;
+    } storage;
 };
 
 // The last entry of an archive whose order has a mode: a line "R<tab>name" for each file and folder that is gone since
@@ -79,7 +87,52 @@ struct BackupReport {
     std::uint64_t removed = 0;
     std::uint64_t archiveBytes = 0;
     std::string archiveSha256; // lower-case hex
+    std::uint64_t storedBytes = 0; // the archive's size when the agent wrote it to the order's storage
+    std::string storageProblem;    // why it did not, although the order names one
 };
+
+// A line of an archive's list of contents: kind ('f' a file, 'd' a folder, 'R' gone, 'I' not whole), size, time, where
+// the file's data begins in the archive, and name.
+std::string contentsLine(char kind, const std::string& size, const std::string& time, const std::string& offset,
+                         const std::string& name);
+
+// ---- the way into the agent's network (channel.h) ----
+
+// The first message of a channel, or, with the ID of the connection the server asked for, of its tunnel.
+std::string helloMessage(const std::string& agentId, const std::string& agentKey, const std::string& stream = {});
+
+// What the server asks for over the channel.
+struct ChannelRequest {
+    std::string operation; // "ready", "ping", "connect", "browse", "make_folder"
+    std::string id;
+    std::string host; // connect
+    int port = 0;
+    std::string path; // browse, make_folder: "", "\\\\nas", "\\\\nas\\share\\folder"
+    std::string username;
+    std::string password;
+};
+// Nothing for a message that is none.
+std::optional<ChannelRequest> parseChannelRequest(const std::string& text);
+
+struct NetworkEntry {
+    std::string name;
+    std::string kind; // "server", "share" or "folder"
+    std::string path;
+    std::string address; // of a server
+    std::string comment; // of a share
+};
+std::string channelAnswer(const std::string& id, const std::vector<NetworkEntry>& entries);
+std::string channelRefusal(const std::string& id, const std::string& code, const std::string& message);
+
+// \\server\share\folder in its parts; empty for a text that is no such path, or that holds . or .. parts.
+std::vector<std::string> networkPathParts(const std::string& path);
+
+// An account as LogonUser takes it: DOMAIN\user and user as domain and user, user@domain whole and without a domain.
+struct Account {
+    std::string domain;
+    std::string user;
+};
+Account splitAccount(const std::string& username);
 
 // Files of a backup that the server asks the agent to write back, in the answer to a report.
 struct RestoreOrder {
@@ -162,6 +215,8 @@ std::vector<BackupOrder> parseOrders(const std::string& body);
 std::string partPreamble(const std::string& agentId, const std::string& agentKey, std::uint64_t index);
 // POST /agent/v1/orders/<id>/base: the next part of the index of the order's base, from offset.
 std::string baseBody(const std::string& agentId, const std::string& agentKey, std::uint64_t offset);
+// POST /agent/v1/orders/{id}/progress: how much of the archive the agent has written to the order's storage.
+std::string progressBody(const std::string& agentId, const std::string& agentKey, std::uint64_t writtenBytes);
 std::string finishBody(const std::string& agentId, const std::string& agentKey, const BackupReport& report);
 
 // The restore orders in the answer to a report; one without an ID or a SHA-256 is left out.

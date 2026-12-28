@@ -4,13 +4,12 @@
 #include "https.h"
 
 #include "version.h"
+#include "winhttp_util.h"
 #include "windows_util.h"
 
 #include <wincrypt.h>
-#include <winhttp.h>
 
 #include <cstdlib>
-#include <memory>
 
 namespace abr::agent {
 
@@ -18,26 +17,6 @@ namespace {
 
 // Sending a part of a backup archive and waiting for the answer may take longer on a slow line.
 constexpr int TRANSFER_TIMEOUT_MS = 300'000;
-
-struct HandleCloser {
-    void operator()(HINTERNET handle) const {
-        if (handle) {
-            WinHttpCloseHandle(handle);
-        }
-    }
-};
-using Handle = std::unique_ptr<void, HandleCloser>;
-
-// Thrown before any body is sent.
-struct OtherCertificate : ConnectionError {
-    explicit OtherCertificate(std::string fingerprint)
-        : ConnectionError("the server's certificate is not the one the agent was installed for (fingerprint " +
-                          (fingerprint.empty() ? std::string("unreadable") : fingerprint) +
-                          "), and the server did not prove that it is its own. If the server was set up anew, install "
-                          "the agent with a new file from the console."),
-          seen(std::move(fingerprint)) {}
-    std::string seen;
-};
 
 [[noreturn]] void fail(const std::string& what, DWORD error = GetLastError()) {
     throw ConnectionError(what + ": " + errorText(error));
@@ -74,6 +53,66 @@ bool plainHttpAllowed() {
 
 } // namespace
 
+OtherCertificate::OtherCertificate(std::string fingerprint)
+    : ConnectionError("the server's certificate is not the one the agent was installed for (fingerprint " +
+                      (fingerprint.empty() ? std::string("unreadable") : fingerprint) +
+                      "), and the server did not prove that it is its own. If the server was set up anew, install "
+                      "the agent with a new file from the console."),
+      seen(std::move(fingerprint)) {}
+
+ServerAddress serverAddress(const std::string& serverUrl) {
+    const std::wstring url = widen(serverUrl);
+    URL_COMPONENTS parts{};
+    parts.dwStructSize = sizeof parts;
+    wchar_t host[256] = L"";
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = static_cast<DWORD>(std::size(host));
+    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts)) {
+        fail("the server address " + serverUrl + " is not a URL");
+    }
+    const bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+    if (!secure && !plainHttpAllowed()) {
+        throw ConnectionError("the server address " + serverUrl + " must start with https://");
+    }
+    return {host, parts.nPort, secure};
+}
+
+WinHttpHandle openWinHttpSession(DWORD flags) {
+    const std::wstring agent = L"abr-agent/" + widen(ABR_AGENT_VERSION);
+    WinHttpHandle session(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                      WINHTTP_NO_PROXY_BYPASS, flags));
+    if (!session) {
+        // Windows before 8.1 has no automatic proxy; the configured one (netsh winhttp) is the next best.
+        session.reset(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                                  WINHTTP_NO_PROXY_BYPASS, flags));
+    }
+    if (!session) {
+        fail("cannot start WinHTTP");
+    }
+    return session;
+}
+
+void prepareCertificateCheck(HINTERNET request, const ServerAddress& address, const std::string& thumbprint) {
+    if (!address.secure || thumbprint.empty()) {
+        return;
+    }
+    DWORD flags = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
+                  SECURITY_FLAG_IGNORE_CERT_DATE_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
+    if (!WinHttpSetOption(request, WINHTTP_OPTION_SECURITY_FLAGS, &flags, sizeof flags)) {
+        fail("cannot set the certificate check");
+    }
+}
+
+void checkCertificate(HINTERNET request, const ServerAddress& address, const std::string& thumbprint) {
+    if (!address.secure || thumbprint.empty()) {
+        return;
+    }
+    const std::string seen = certificateFingerprint(request);
+    if (seen != thumbprint) {
+        throw OtherCertificate(seen);
+    }
+}
+
 HttpsClient::HttpsClient(std::string serverUrl, std::string thumbprint, CertificateCheck onOtherCertificate)
     : serverUrl_(std::move(serverUrl)), thumbprint_(std::move(thumbprint)),
       onOtherCertificate_(std::move(onOtherCertificate)) {}
@@ -97,50 +136,21 @@ HttpResponse HttpsClient::post(const std::string& path, const std::string& conte
 
 HttpResponse HttpsClient::postOnce(const std::string& path, const std::string& contentType, const std::string& body,
                                    std::size_t maxResponseBytes) const {
-    const std::wstring url = widen(serverUrl_);
-    URL_COMPONENTS parts{};
-    parts.dwStructSize = sizeof parts;
-    wchar_t host[256] = L"";
-    parts.lpszHostName = host;
-    parts.dwHostNameLength = static_cast<DWORD>(std::size(host));
-    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts)) {
-        fail("the server address " + serverUrl_ + " is not a URL");
-    }
-    const bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
-    if (!secure && !plainHttpAllowed()) {
-        throw ConnectionError("the server address " + serverUrl_ + " must start with https://");
-    }
-
-    const std::wstring agent = L"abr-agent/" + widen(ABR_AGENT_VERSION);
-    Handle session(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                               WINHTTP_NO_PROXY_BYPASS, 0));
-    if (!session) {
-        // Windows before 8.1 has no automatic proxy; the configured one (netsh winhttp) is the next best.
-        session.reset(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                                  WINHTTP_NO_PROXY_BYPASS, 0));
-    }
-    if (!session) {
-        fail("cannot start WinHTTP");
-    }
+    const ServerAddress address = serverAddress(serverUrl_);
+    WinHttpHandle session = openWinHttpSession(0);
     WinHttpSetTimeouts(session.get(), connectTimeoutMs_, connectTimeoutMs_, TRANSFER_TIMEOUT_MS, TRANSFER_TIMEOUT_MS);
 
-    Handle connection(WinHttpConnect(session.get(), host, parts.nPort, 0));
+    WinHttpHandle connection(WinHttpConnect(session.get(), address.host.c_str(), address.port, 0));
     if (!connection) {
         fail("cannot reach " + serverUrl_);
     }
     const std::wstring widePath = widen(path);
-    Handle request(WinHttpOpenRequest(connection.get(), L"POST", widePath.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                      WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0));
+    WinHttpHandle request(WinHttpOpenRequest(connection.get(), L"POST", widePath.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                             WINHTTP_DEFAULT_ACCEPT_TYPES, address.secure ? WINHTTP_FLAG_SECURE : 0));
     if (!request) {
         fail("cannot open a request to " + serverUrl_);
     }
-    if (secure && !thumbprint_.empty()) {
-        DWORD flags = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
-                      SECURITY_FLAG_IGNORE_CERT_DATE_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-        if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_SECURITY_FLAGS, &flags, sizeof flags)) {
-            fail("cannot set the certificate check");
-        }
-    }
+    prepareCertificateCheck(request.get(), address, thumbprint_);
 
     const std::wstring headers = L"Content-Type: " + widen(contentType) + L"\r\nAccept: application/json\r\n";
     if (!WinHttpSendRequest(request.get(), headers.c_str(), static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0,
@@ -148,12 +158,7 @@ HttpResponse HttpsClient::postOnce(const std::string& path, const std::string& c
         fail("cannot connect to " + serverUrl_);
     }
     // The handshake is done and nothing secret has been sent yet.
-    if (secure && !thumbprint_.empty()) {
-        const std::string seen = certificateFingerprint(request.get());
-        if (seen != thumbprint_) {
-            throw OtherCertificate(seen);
-        }
-    }
+    checkCertificate(request.get(), address, thumbprint_);
     DWORD written = 0;
     if (!body.empty() && !WinHttpWriteData(request.get(), body.data(), static_cast<DWORD>(body.size()), &written)) {
         fail("cannot send to " + serverUrl_);
