@@ -4,7 +4,7 @@
 """The agent's way into its network, on a real Windows: this script plays the backup server, makes an account and a
 share on the machine, and has the agent list the share, connect to it and write a backup there with that account.
 
-    python windows_network_test.py path\\to\\abr-agent.exe       (as an Administrator; needs aiohttp)
+    python windows_network_test.py path\\to\\sys-protect-agent.exe       (as an Administrator; needs aiohttp)
 
 It changes the machine: an account, a share, and the agent's registration. Run it on a test machine only.
 """

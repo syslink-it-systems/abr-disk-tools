@@ -20,7 +20,7 @@ BEGIN
             VALUE "LegalCopyright", "Copyright © 2026 Norvitex OÜ (AltaStor.com), modified for SYS-PROTECT"
             VALUE "ProductName", "SYS-PROTECT Backup & Replication"
             VALUE "ProductVersion", ABR_AGENT_VERSION
-            VALUE "OriginalFilename", "abr-agent.exe"
+            VALUE "OriginalFilename", "sys-protect-agent.exe"
         END
     END
     BLOCK "VarFileInfo"

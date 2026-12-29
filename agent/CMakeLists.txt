@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright © 2026 Norvitex OÜ (AltaStor.com)
 #
-# abr-agent, the backup agent for Windows clients and servers, and its
-# installer abr-agent.msi.
+# sys-protect-agent, the backup agent for Windows clients and servers, and its
+# installer sys-protect-agent.msi. The targets are named abr-agent.
 #
 # It needs nothing but Windows itself (WinHTTP, DPAPI, the service control
 # manager), so it builds on its own, without vcpkg and the submodules:
@@ -10,12 +10,12 @@
 #   cmake -S agent -B build-agent -G Ninja \
 #         -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/mingw-w64-x86_64.cmake"   (a full path:
 #         CMake looks for a relative one beside agent/, not here)
-#   cmake --build build-agent                # abr-agent.exe, abr-agent.msi
+#   cmake --build build-agent                # sys-protect-agent.exe, sys-protect-agent.msi
 #
 # On Linux without a toolchain file it builds and runs the tests of the parts
 # that are not Windows: ctest --test-dir build-agent.
 #
-#   ABR_AGENT_VERSION   the version, 1.5.0 by default; the MSI's ProductVersion
+#   ABR_AGENT_VERSION   the version, 1.6.0 by default; the MSI's ProductVersion
 #                       takes its first three numbers
 cmake_minimum_required(VERSION 3.20)
 
@@ -23,7 +23,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{ABR_AGENT_TOOLCHAIN})
     set(CMAKE_TOOLCHAIN_FILE "$ENV{ABR_AGENT_TOOLCHAIN}")
 endif()
 
-set(ABR_AGENT_VERSION "1.5.0" CACHE STRING "Version of abr-agent and its MSI")
+set(ABR_AGENT_VERSION "1.6.0" CACHE STRING "Version of the agent and its MSI")
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" ABR_AGENT_MSI_VERSION "${ABR_AGENT_VERSION}")
 if(NOT ABR_AGENT_MSI_VERSION)
     message(FATAL_ERROR "ABR_AGENT_VERSION=${ABR_AGENT_VERSION} does not start with three numbers.")
@@ -74,6 +74,7 @@ add_executable(abr-agent
     src/websocket.cpp
     src/windows_util.cpp
     src/abr-agent.rc)
+set_target_properties(abr-agent PROPERTIES OUTPUT_NAME sys-protect-agent)
 target_link_libraries(abr-agent PRIVATE abr-agent-protocol winhttp crypt32 advapi32 shell32 ole32 bcrypt
                       netapi32 mpr ws2_32 iphlpapi)
 target_compile_definitions(abr-agent PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
@@ -88,7 +89,7 @@ find_program(ABR_WIXL wixl)
 find_program(ABR_MSIBUILD msibuild)
 if(ABR_WIXL AND ABR_MSIBUILD)
     set(ABR_AGENT_LICENSES "${CMAKE_CURRENT_SOURCE_DIR}/..")
-    set(ABR_AGENT_MSI "${CMAKE_CURRENT_BINARY_DIR}/abr-agent.msi")
+    set(ABR_AGENT_MSI "${CMAKE_CURRENT_BINARY_DIR}/sys-protect-agent.msi")
     add_custom_command(
         OUTPUT "${ABR_AGENT_MSI}"
         COMMAND "${ABR_WIXL}" --arch x64
@@ -103,10 +104,10 @@ if(ABR_WIXL AND ABR_MSIBUILD)
         DEPENDS abr-agent "${CMAKE_CURRENT_SOURCE_DIR}/installer/abr-agent.wxs"
                 "${ABR_AGENT_LICENSES}/LICENSE" "${ABR_AGENT_LICENSES}/NOTICE"
                 "${ABR_AGENT_LICENSES}/THIRD-PARTY-NOTICES.md"
-        COMMENT "Building abr-agent.msi"
+        COMMENT "Building sys-protect-agent.msi"
         VERBATIM)
     add_custom_target(abr-agent-msi ALL DEPENDS "${ABR_AGENT_MSI}")
 else()
-    message(STATUS "wixl or msibuild not found: abr-agent.msi is not built (apt install wixl msitools, or the WiX "
+    message(STATUS "wixl or msibuild not found: sys-protect-agent.msi is not built (apt install wixl msitools, or the WiX "
                    "Toolset on Windows).")
 endif()

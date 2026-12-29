@@ -14,7 +14,7 @@ namespace abr::agent {
 // the interval the server answers. Never throws; every failure is logged and tried again later.
 void runAgent(HANDLE stopEvent);
 
-// One sign-up and one report, for `abr-agent register` and `abr-agent check`: true when both worked.
+// One sign-up and one report, for `sys-protect-agent register` and `sys-protect-agent check`: true when both worked.
 bool signUpAndReportOnce();
 
 } // namespace abr::agent

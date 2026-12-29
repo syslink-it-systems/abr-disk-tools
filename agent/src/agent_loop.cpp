@@ -47,12 +47,12 @@ std::optional<Identity> ensureIdentity(const Machine& machine) {
             return identity;
         }
         logLine("Not signed up and no registration token. Install the agent with the command the console shows "
-                "(Inventory, Windows Client / Server, Download agent), or run: abr-agent register --server <url> "
+                "(Inventory, Windows Client / Server, Download agent), or run: sys-protect-agent register --server <url> "
                 "--token <token>");
         return std::nullopt;
     }
     if (settings.serverUrl.empty()) {
-        logLine("A registration token is set but no backup server. Run: abr-agent register --server <url> --token "
+        logLine("A registration token is set but no backup server. Run: sys-protect-agent register --server <url> --token "
                 "<token>");
         return std::nullopt;
     }

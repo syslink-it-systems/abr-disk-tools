@@ -3,6 +3,7 @@
 
 #include "windows_util.h"
 
+#include <aclapi.h>
 #include <sddl.h>
 #include <shlobj.h>
 
@@ -31,6 +32,46 @@ void createProtectedFolder(const std::wstring& path) {
         SetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
     }
     LocalFree(descriptor);
+}
+
+// Whether SYSTEM or the Administrators own a folder that is a folder itself, not a link to one. Everyone may make folders
+// in %ProgramData%, so another owner may have put anything there.
+bool isTrustedFolder(const std::wstring& path) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        return false;
+    }
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
+                              &descriptor) != ERROR_SUCCESS) {
+        return false;
+    }
+    const bool trusted =
+        IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid);
+    LocalFree(descriptor);
+    return trusted;
+}
+
+// Makes the data folder of an agent before 1.6.0 the data folder, with the identity and the log in it. False when there
+// is one that cannot be moved now.
+bool takeOverOldFolder(const std::wstring& base, const std::wstring& folder) {
+    const std::wstring oldVendor = base + L"\\AltaStor";
+    const std::wstring oldFolder = oldVendor + L"\\Agent";
+    if (GetFileAttributesW(folder.c_str()) != INVALID_FILE_ATTRIBUTES || !isTrustedFolder(oldVendor) ||
+        !isTrustedFolder(oldFolder)) {
+        return true;
+    }
+    // A virus scanner may hold a file in it for a moment.
+    for (int attempt = 0; !MoveFileExW(oldFolder.c_str(), folder.c_str(), 0); ++attempt) {
+        if (attempt == 10) {
+            return false;
+        }
+        Sleep(500);
+    }
+    RemoveDirectoryW(oldVendor.c_str()); // stays when something else is in it
+    return true;
 }
 
 } // namespace
@@ -83,9 +124,13 @@ std::wstring dataFolder() {
             base = programData;
         }
         CoTaskMemFree(programData);
-        const std::wstring vendor = base + L"\\AltaStor";
+        const std::wstring vendor = base + L"\\SYS-PROTECT";
         CreateDirectoryW(vendor.c_str(), nullptr);
         const std::wstring agent = vendor + L"\\Agent";
+        if (!takeOverOldFolder(base, agent)) {
+            // Used where it is until the next start: a new folder would sign the machine off.
+            return base + L"\\AltaStor\\Agent";
+        }
         createProtectedFolder(agent);
         return agent;
     }();
