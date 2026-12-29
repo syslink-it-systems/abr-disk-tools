@@ -40,6 +40,13 @@ Version, AgentExe and Licenses come from there.
          state. -->
     <!-- The token stays out of installer logs. -->
     <Property Id="MsiHiddenProperties" Value="TOKEN" />
+    <!-- The backup server adds the properties SERVER, TOKEN and THUMBPRINT with msibuild. Windows Installer reads the
+         Property table only when its rows are in the order of the numbers their names have in the MSI's string pool,
+         and msibuild puts a row there only if its name is in the pool already; otherwise the row goes last, whatever
+         number the name gets, and Windows refuses the MSI with error 1605. MsiHiddenProperties brings TOKEN into the
+         pool, and these two the others. Nothing reads them. -->
+    <Property Id="ABRSETTINGNAME1" Value="SERVER" />
+    <Property Id="ABRSETTINGNAME2" Value="THUMBPRINT" />
     <Property Id="ARPCOMMENTS" Value="Backs up this machine to a SYS-PROTECT backup server" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/syslink-it-systems" />
 

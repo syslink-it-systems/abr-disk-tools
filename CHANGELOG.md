@@ -160,6 +160,8 @@ cherry-pick.
 
 ### Fixed
 
+- The `abr-agent.msi` a backup server hands out with its settings written in installs again. Windows refused the one of
+  1.5.0 with error 1605, since the rows the server added were not in the order it reads the Property table in.
 - A backup or copy to S3 failed once it had stored about 49 to 78 GiB, after
   uploading all of it: the data file is one multipart upload, S3 takes 10,000
   parts in one, and every part had 5 to 8 MiB. The parts are now sized from
