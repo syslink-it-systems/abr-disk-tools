@@ -78,7 +78,7 @@ ServerAddress serverAddress(const std::string& serverUrl) {
 }
 
 WinHttpHandle openWinHttpSession(DWORD flags) {
-    const std::wstring agent = L"abr-agent/" + widen(ABR_AGENT_VERSION);
+    const std::wstring agent = L"sys-protect-agent/" + widen(ABR_AGENT_VERSION);
     WinHttpHandle session(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                       WINHTTP_NO_PROXY_BYPASS, flags));
     if (!session) {

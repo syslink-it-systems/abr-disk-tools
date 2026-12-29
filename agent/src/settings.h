@@ -4,15 +4,15 @@
 // Where the agent keeps what it knows.
 //
 // Settings -- the server, its certificate's fingerprint and the registration
-// token -- are in HKLM\SOFTWARE\AltaStor\Agent, where the installer writes the
-// MSI properties SERVER, THUMBPRINT and TOKEN, and where `abr-agent register`
+// token -- are in HKLM\SOFTWARE\SYS-PROTECT\Agent, where the installer writes the
+// MSI properties SERVER, THUMBPRINT and TOKEN, and where `sys-protect-agent register`
 // writes them by hand. They are what the next sign-up uses; a token there means
 // "sign up (again)", and is deleted once the agent has.
 //
 // The agent's identity -- its ID and key, the server and fingerprint it
 // signed up with or followed the server to, and the key by which it knows the
 // server when these change -- is in state.json in the data folder
-// (%ProgramData%\AltaStor\Agent, SYSTEM and Administrators only), the key
+// (%ProgramData%\SYS-PROTECT\Agent, SYSTEM and Administrators only), the key
 // encrypted with DPAPI for the machine. So an upgrade, which installs the
 // settings anew and empty when it is given none, leaves a signed-up agent as
 // it was.

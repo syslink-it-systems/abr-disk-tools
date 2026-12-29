@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright © 2026 Norvitex OÜ (AltaStor.com)
 //
-// abr-agent: the SYS-PROTECT backup agent for Windows clients and servers.
+// sys-protect-agent: the SYS-PROTECT backup agent for Windows clients and servers.
 //
-// Started by the service control manager it runs as the service AltaStorAgent;
+// Started by the service control manager it runs as the service SysProtectAgent;
 // from a console it takes a command:
 //
-//   abr-agent register --server <url> --token <token> [--thumbprint <sha256>]
-//   abr-agent check      sign up if needed, report once, say how it went
-//   abr-agent status     the settings and whether the agent has signed up
-//   abr-agent run        run in this console until Ctrl+C, for testing
-//   abr-agent --version
+//   sys-protect-agent register --server <url> --token <token> [--thumbprint <sha256>]
+//   sys-protect-agent check      sign up if needed, report once, say how it went
+//   sys-protect-agent status     the settings and whether the agent has signed up
+//   sys-protect-agent run        run in this console until Ctrl+C, for testing
+//   sys-protect-agent --version
 
 #include "agent_loop.h"
 #include "protocol.h"
@@ -25,7 +25,7 @@
 namespace abr::agent {
 namespace {
 
-constexpr wchar_t SERVICE_NAME[] = L"AltaStorAgent";
+constexpr wchar_t SERVICE_NAME[] = L"SysProtectAgent";
 
 SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 HANDLE g_stopEvent = nullptr;
@@ -75,17 +75,17 @@ BOOL WINAPI consoleControl(DWORD) {
 
 void usage() {
     std::fputs(
-        "abr-agent " ABR_AGENT_VERSION ", the SYS-PROTECT backup agent for Windows\n"
+        "sys-protect-agent " ABR_AGENT_VERSION ", the SYS-PROTECT backup agent for Windows\n"
         "\n"
-        "  abr-agent register --server <url> --token <token> [--thumbprint <sha256>]\n"
-        "                   set the backup server, sign up and report once\n"
-        "  abr-agent check    sign up if needed, report once, and say how it went\n"
-        "  abr-agent status   show the settings and whether the agent has signed up\n"
-        "  abr-agent run      run in this console until Ctrl+C\n"
-        "  abr-agent --version\n"
+        "  sys-protect-agent register --server <url> --token <token> [--thumbprint <sha256>]\n"
+        "                             set the backup server, sign up and report once\n"
+        "  sys-protect-agent check    sign up if needed, report once, and say how it went\n"
+        "  sys-protect-agent status   show the settings and whether the agent has signed up\n"
+        "  sys-protect-agent run      run in this console until Ctrl+C\n"
+        "  sys-protect-agent --version\n"
         "\n"
-        "The service AltaStorAgent runs the agent; the installer sets it up. Its log is\n"
-        "%ProgramData%\\AltaStor\\Agent\\agent.log.\n",
+        "The service SysProtectAgent runs the agent; the installer sets it up. Its log is\n"
+        "%ProgramData%\\SYS-PROTECT\\Agent\\agent.log.\n",
         stdout);
 }
 

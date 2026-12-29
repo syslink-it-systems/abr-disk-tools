@@ -3,20 +3,22 @@
 SPDX-License-Identifier: Apache-2.0
 Copyright © 2026 Norvitex OÜ (AltaStor.com)
 
-abr-agent.msi: installs abr-agent.exe as the service AltaStorAgent and, when
+sys-protect-agent.msi: installs sys-protect-agent.exe as the service SysProtectAgent and, when
 given, the server it reports to:
 
-  msiexec /i abr-agent.msi /qn SERVER="https://backup.example" TOKEN="abrt_..." THUMBPRINT="AB:CD:..."
+  msiexec /i sys-protect-agent.msi /qn SERVER="https://backup.example" TOKEN="abrt_..." THUMBPRINT="AB:CD:..."
 
 The console shows that line with a fresh token (Inventory, Windows Client /
 Server, Download agent). Installed without them, the service waits until
-`abr-agent register` sets them.
+`sys-protect-agent register` sets them.
 
 Built with wixl (msitools) on Linux, see ../CMakeLists.txt; the variables
 Version, AgentExe and Licenses come from there.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <!-- UpgradeCode never changes: it is what makes a newer MSI replace an older one. -->
+  <!-- UpgradeCode never changes: it is what makes a newer MSI replace an older one, also one from before 1.6.0, when the
+       program was abr-agent.exe and its service AltaStorAgent. That one is removed first, and the agent takes over its
+       data folder (windows_util.cpp). -->
   <Product Id="*"
            Name="SYS-PROTECT Backup Agent"
            Language="1033"
@@ -52,17 +54,17 @@ Version, AgentExe and Licenses come from there.
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
-        <Directory Id="VendorFolder" Name="AltaStor">
+        <Directory Id="VendorFolder" Name="SYS-PROTECT">
           <Directory Id="INSTALLFOLDER" Name="Agent" />
         </Directory>
       </Directory>
     </Directory>
 
     <DirectoryRef Id="INSTALLFOLDER">
-      <Component Id="AgentService" Guid="3E2D7B91-58C4-4A3F-8E0D-6B1F9C2A4D77" Win64="yes">
-        <File Id="AgentExe" Name="abr-agent.exe" Source="$(var.AgentExe)" KeyPath="yes" />
+      <Component Id="AgentService" Guid="B7F0C4D2-6A19-4E85-9C3B-2D58E1A07F64" Win64="yes">
+        <File Id="AgentExe" Name="sys-protect-agent.exe" Source="$(var.AgentExe)" KeyPath="yes" />
         <ServiceInstall Id="AgentServiceInstall"
-                        Name="AltaStorAgent"
+                        Name="SysProtectAgent"
                         DisplayName="SYS-PROTECT Backup Agent"
                         Description="Reports this machine to its SYS-PROTECT backup server and runs the backups and restores the server orders."
                         Type="ownProcess"
@@ -70,7 +72,7 @@ Version, AgentExe and Licenses come from there.
                         ErrorControl="normal"
                         Account="LocalSystem" />
         <ServiceControl Id="AgentServiceControl"
-                        Name="AltaStorAgent"
+                        Name="SysProtectAgent"
                         Start="install"
                         Stop="both"
                         Remove="uninstall"
@@ -78,15 +80,15 @@ Version, AgentExe and Licenses come from there.
       </Component>
 
       <!-- The licenses ask to come with every copy. -->
-      <Component Id="Licenses" Guid="5D0E8A17-93C6-4B2A-A7F4-C81B26E9D350" Win64="yes">
+      <Component Id="Licenses" Guid="E16A93B8-0F4C-4D72-8B5E-73C9A2D4F018" Win64="yes">
         <File Id="LicenseFile" Name="LICENSE.txt" Source="$(var.Licenses)/LICENSE" KeyPath="yes" />
         <File Id="NoticeFile" Name="NOTICE.txt" Source="$(var.Licenses)/NOTICE" />
         <File Id="ThirdPartyFile" Name="THIRD-PARTY-NOTICES.md" Source="$(var.Licenses)/THIRD-PARTY-NOTICES.md" />
       </Component>
 
       <!-- The settings for the next sign-up, an empty one meaning not set; the agent deletes Token once it has signed up. -->
-      <Component Id="Settings" Guid="9A41C6E3-0D2B-47F5-A8C9-31E6B5D2F084" Win64="yes">
-        <RegistryKey Root="HKLM" Key="SOFTWARE\AltaStor\Agent">
+      <Component Id="Settings" Guid="4C82D5F7-B31E-49A6-A0D8-95F7E3B16C2A" Win64="yes">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\SYS-PROTECT\Agent">
           <RegistryValue Name="Server" Type="string" Value="[SERVER]" KeyPath="yes" />
           <RegistryValue Name="Token" Type="string" Value="[TOKEN]" />
           <RegistryValue Name="Thumbprint" Type="string" Value="[THUMBPRINT]" />

@@ -18,8 +18,13 @@ cherry-pick.
   sign of life.
 - The product is named SYS-PROTECT in the descriptions of the tools and of the
   nbdkit plugin, as the product name of the Windows programs, and in the Windows
-  agent and its installer. The service `AltaStorAgent` and folders such
-  as `%ProgramData%\AltaStor\vddk` keep their names.
+  agent and its installer. Folders such as
+  `%ProgramData%\AltaStor\vddk` keep their names.
+- The Windows agent 1.6.0 is named SYS-PROTECT throughout: the program `sys-protect-agent.exe` in
+  `C:\Program Files\SYS-PROTECT\Agent`, the service `SysProtectAgent`, the installer `sys-protect-agent.msi`, the registry
+  key `HKLM\SOFTWARE\SYS-PROTECT\Agent` and the data and log in `%ProgramData%\SYS-PROTECT\Agent`. Installed over an
+  older agent, `abr-agent`, it replaces it and the machine stays signed up. A group policy that sets the server's address
+  in the registry has to name the new key.
 - `abr-agent` 1.4.0 goes on when the backup server's certificate or address changes. It keeps the key the server introduces
   itself with, accepts another certificate only when the server proves with that key that it is its own, and tries the
   server's other addresses, and the one in the registry, when it does not reach it. Installed over an older agent it

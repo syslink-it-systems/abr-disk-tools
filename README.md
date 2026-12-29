@@ -13,8 +13,8 @@ They are the data movers a backup server invokes once per disk. Every tool has
 the same commands, the same options apart from its hypervisor's own, and the
 same `--json` results, and they read and write the same repositories.
 
-Beside the disk tools, `agent/` holds `abr-agent`, the backup agent for
-Windows clients and servers, and its installer `abr-agent.msi`; it builds on
+Beside the disk tools, `agent/` holds `sys-protect-agent`, the backup agent for
+Windows clients and servers, and its installer `sys-protect-agent.msi`; it builds on
 its own, without vcpkg: [agent/README.md](agent/README.md).
 
 Beside them, on Linux, `nbdkit-abr-plugin` serves a chain of backups read-only

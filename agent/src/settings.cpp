@@ -20,7 +20,7 @@ namespace {
 // The reports and the channel (channel.h) each read and write the identity on a thread of their own.
 std::mutex g_identityMutex;
 
-constexpr wchar_t SETTINGS_KEY[] = L"SOFTWARE\\AltaStor\\Agent";
+constexpr wchar_t SETTINGS_KEY[] = L"SOFTWARE\\SYS-PROTECT\\Agent";
 
 std::string readValue(HKEY key, const wchar_t* name) {
     DWORD type = 0;
