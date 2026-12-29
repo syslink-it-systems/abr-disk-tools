@@ -34,3 +34,43 @@ jobs:
         run: |
           python -m pip install --quiet aiohttp
           python agent/test/windows_network_test.py build-agent/abr-agent.exe
+
+  # The installer as the backup server hands it out: built on Debian as for a release, the settings written in with msibuild
+  installer:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 15
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake git ninja-build g++-mingw-w64-ucrt64 msitools wixl
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -S agent -B build-agent -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/mingw-w64-x86_64.cmake"
+          cmake --build build-agent --target abr-agent-msi
+      - name: Write the settings in, as abr-core does
+        run: |
+          mkdir installers
+          cp build-agent/abr-agent.msi installers/plain.msi
+          cp build-agent/abr-agent.msi installers/configured.msi
+          msibuild installers/configured.msi \
+            -q "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('SERVER', 'https://127.0.0.1:9')" \
+            -q "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('TOKEN', 'abrt_test')" \
+            -q "INSERT INTO \`Property\` (\`Property\`, \`Value\`) VALUES ('THUMBPRINT', 'AABBCC')"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers
+          path: installers/
+          if-no-files-found: error
+
+  install:
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: installers
+          path: installers
+      - name: Install and remove
+        run: agent/test/windows_install_test.ps1 -Folder installers
