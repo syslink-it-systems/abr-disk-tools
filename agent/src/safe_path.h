@@ -26,7 +26,7 @@ bool isTrustedFolder(const std::wstring& path);
 std::wstring placeOfFolder(const std::wstring& path);
 
 // Makes a new file in such a place, in the way of nothing: one of that name is removed first. The handle can write, rename
-// and delete. Throws UnsafePath when the folder was exchanged for a link meanwhile; INVALID_HANDLE_VALUE and the last
+// and delete, and others may only read the file meanwhile. Throws UnsafePath when the folder was exchanged for a link meanwhile; INVALID_HANDLE_VALUE and the last
 // error for anything else. While the handle is open, no folder above the file can be renamed or made a link.
 HANDLE createFileIn(const std::wstring& place, const std::wstring& name);
 

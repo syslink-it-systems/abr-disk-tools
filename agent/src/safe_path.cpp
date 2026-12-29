@@ -189,7 +189,7 @@ std::wstring placeOfFolder(const std::wstring& path) {
 HANDLE createFileIn(const std::wstring& place, const std::wstring& name) {
     const std::wstring path = place + L"\\" + name;
     DeleteFileW(path.c_str()); // a link itself, not what it leads to
-    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES, 0, nullptr, CREATE_NEW,
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, CREATE_NEW,
                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_SEQUENTIAL_SCAN |
                                         FILE_FLAG_OPEN_REPARSE_POINT,
                                     nullptr);

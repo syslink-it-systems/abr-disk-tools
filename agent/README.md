@@ -66,6 +66,9 @@ folders when a file-backup job of the server asks for it, whole or only what cha
   privilege the agent writes whatever the folders' permissions.
 - A file that is there is left as it is and named in the report, unless the order says to replace it; a file another
   program holds open cannot be replaced and is named too.
+- Before a file is moved to its place the agent reads it back from the disk, past Windows' cache, and compares its
+  SHA-256 with that of the data that came. A file that differs is removed, named in the report as not restored, and
+  leaves the file that was there as it is. `verified_count` in the report counts the files that passed.
 - At the end the agent checks the archive's SHA-256 and reports to `/agent/v1/restores/<id>/finish`.
 
 ## The server's way into the network
