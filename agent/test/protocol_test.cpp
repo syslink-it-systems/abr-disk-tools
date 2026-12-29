@@ -243,10 +243,12 @@ void restoreOrdersAreRead() {
     RestoreReport report;
     report.completed = true;
     report.files = 3;
+    report.verified = 3;
     report.existingCount = 1;
     report.existing.push_back({"C:\\a.txt", ""});
     const auto finish = json::parse(restoreFinishBody("a", "k", report));
     check(finish.stringAt("status") == std::string("completed"), "restore status");
+    check(finish.numberAt("verified_count") == 3.0, "verified_count");
     check(finish.numberAt("existing_count") == 1.0 && finish.find("existing")->asArray().size() == 1, "existing");
 }
 

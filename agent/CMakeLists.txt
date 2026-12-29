@@ -15,7 +15,7 @@
 # On Linux without a toolchain file it builds and runs the tests of the parts
 # that are not Windows: ctest --test-dir build-agent.
 #
-#   ABR_AGENT_VERSION   the version, 1.6.1 by default; the MSI's ProductVersion
+#   ABR_AGENT_VERSION   the version, 1.7.0 by default; the MSI's ProductVersion
 #                       takes its first three numbers
 cmake_minimum_required(VERSION 3.20)
 
@@ -23,7 +23,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{ABR_AGENT_TOOLCHAIN})
     set(CMAKE_TOOLCHAIN_FILE "$ENV{ABR_AGENT_TOOLCHAIN}")
 endif()
 
-set(ABR_AGENT_VERSION "1.6.1" CACHE STRING "Version of the agent and its MSI")
+set(ABR_AGENT_VERSION "1.7.0" CACHE STRING "Version of the agent and its MSI")
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" ABR_AGENT_MSI_VERSION "${ABR_AGENT_VERSION}")
 if(NOT ABR_AGENT_MSI_VERSION)
     message(FATAL_ERROR "ABR_AGENT_VERSION=${ABR_AGENT_VERSION} does not start with three numbers.")
@@ -82,6 +82,15 @@ target_compile_definitions(abr-agent PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEA
 if(MINGW)
     # wmain, and no MinGW runtime DLLs to ship beside the service.
     target_link_options(abr-agent PRIVATE -municode -static)
+endif()
+
+# The check of restored files, on a real disk: run on Windows only.
+add_executable(abr-agent-restore-test test/restore_check_test.cpp src/https.cpp src/safe_path.cpp src/settings.cpp
+               src/windows_util.cpp)
+target_link_libraries(abr-agent-restore-test PRIVATE abr-agent-protocol winhttp crypt32 advapi32 shell32 ole32 bcrypt uuid)
+target_compile_definitions(abr-agent-restore-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+if(MINGW)
+    target_link_options(abr-agent-restore-test PRIVATE -static)
 endif()
 
 # The installer, with wixl (msitools) when it is there. On Windows the WiX

@@ -247,7 +247,8 @@ async def restore_checks(server: Server, folder: Path) -> None:
     (home / "plain" / "new.txt.abr-restore").write_text("in the way")
 
     names = {
-        "plain/old.txt": b"replaced", "plain/new.txt": b"new", "plain/sub/Größe/deep.txt": b"deep",
+        "plain/old.txt": b"replaced", "plain/new.txt": b"new" * 1_000_001, "plain/empty.txt": b"",
+        "plain/sub/Größe/deep.txt": b"deep",
         "admins/kept.txt": b"kept", "users/evil.txt": b"evil", "users/sub/evil.txt": b"evil", "open/evil.txt": b"evil",
     }
     archive = io.BytesIO()
@@ -263,10 +264,11 @@ async def restore_checks(server: Server, folder: Path) -> None:
     })
     report = await asyncio.wait_for(server.restored, 60)
     print("restore:", report)
-    assert report["status"] == "completed" and report["files"] == 4 and report["failed_count"] == 3, report
+    assert report["status"] == "completed" and report["files"] == 5 and report["failed_count"] == 3, report
+    assert report["verified_count"] == 5, "every written file was read back and compared"
     assert not list(victim.iterdir()), "nothing is written through a user's link"
     assert (moved / "kept.txt").read_bytes() == b"kept", "an Administrator's link is followed"
-    for name in ("plain/old.txt", "plain/new.txt", "plain/sub/Größe/deep.txt"):
+    for name in ("plain/old.txt", "plain/new.txt", "plain/empty.txt", "plain/sub/Größe/deep.txt"):
         assert (home / name).read_bytes() == names[name], name
     assert not list(home.glob("plain/*.abr-restore")), "no temporary files stay"
 

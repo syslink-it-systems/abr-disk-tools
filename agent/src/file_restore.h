@@ -7,9 +7,10 @@
 // folder (D:\Restore\C\Users\a.txt). Nothing of the size of the restore is
 // kept on the machine besides the files themselves.
 //
-// A file is written under a temporary name beside its place and moved there
-// once it is whole, with its time from the backup, so a broken transfer
-// leaves no half file in its place. A file that is there already is replaced
+// A file is written under a temporary name beside its place, read back from the
+// disk and compared with what came (SHA-256), and only then moved there, with
+// its time from the backup, so neither a broken transfer nor a failing disk
+// leaves a bad file in its place. A file that is there already is replaced
 // only when the order says so; otherwise it is left as it is and named in the
 // report. The agent writes with the restore privilege, so its account
 // (LocalSystem) writes whatever the folders' permissions; the files take the

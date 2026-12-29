@@ -28,6 +28,8 @@ jobs:
           cmake --build build-agent
       - name: Protocol tests
         run: build-agent/abr-agent-protocol-test.exe
+      - name: The check of restored files
+        run: build-agent/abr-agent-restore-test.exe
       - name: The agent in its network
         env:
           PYTHONUTF8: "1"

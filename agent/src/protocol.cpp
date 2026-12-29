@@ -405,6 +405,7 @@ std::string restoreFinishBody(const std::string& agentId, const std::string& age
         {"files", report.files},
         {"folders", report.folders},
         {"bytes", report.bytes},
+        {"verified_count", report.verified},
         {"existing_count", report.existingCount},
         {"existing", entries(report.existing)},
         {"failed_count", report.failedCount},

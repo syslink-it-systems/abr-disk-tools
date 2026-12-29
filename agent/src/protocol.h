@@ -148,6 +148,7 @@ struct RestoreReport {
     bool completed = false;
     std::string message;
     std::uint64_t files = 0;
+    std::uint64_t verified = 0; // of files: read back from the disk and the same as in the archive
     std::uint64_t folders = 0;
     std::uint64_t bytes = 0;
     std::uint64_t existingCount = 0;

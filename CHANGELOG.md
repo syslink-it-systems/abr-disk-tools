@@ -46,6 +46,8 @@ cherry-pick.
 
 ### Added
 
+- The Windows agent 1.7.0 checks every file it restores: it reads the file back from the disk and compares its SHA-256
+  with the backup's data before the file takes its place, and reports how many files passed.
 - `abr-agent` 1.5.0 is a backup server's way into the network the machine is in, for a server on the internet. It keeps a
   WebSocket open to the server's HTTPS port, lists file servers, shares and folders for it, and carries connections to
   addresses there. It writes a file backup straight to a share in its network, not over the internet and back.

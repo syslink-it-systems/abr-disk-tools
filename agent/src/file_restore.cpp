@@ -9,6 +9,8 @@
 #include "windows_util.h"
 
 #include <algorithm>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -18,6 +20,8 @@ namespace abr::agent {
 namespace {
 
 constexpr int FETCH_ATTEMPTS = 6;
+constexpr DWORD CHECK_BYTES = 1u << 20; // a multiple of every disk's sector
+constexpr ULONGLONG SIGN_OF_LIFE_MS = 120'000;
 constexpr const wchar_t* TEMPORARY_SUFFIX = L".abr-restore";
 
 struct OrderCancelled : std::runtime_error {
@@ -61,7 +65,9 @@ std::wstring parentOf(const std::wstring& path) {
 // Writes the archive's entries to the disk as they come.
 class Writer : public tar::Handler {
 public:
-    Writer(const RestoreOrder& order, RestoreReport& report) : order_(order), report_(report) {}
+    // whileChecking is called over and over while a file is read back, which takes long for a large one.
+    Writer(const RestoreOrder& order, RestoreReport& report, std::function<void()> whileChecking)
+        : order_(order), report_(report), whileChecking_(std::move(whileChecking)) {}
     ~Writer() override { abandon(); }
 
     void begin(const tar::Entry& entry) override {
@@ -120,13 +126,16 @@ public:
             handle_ = nullptr;
             lastFolder_.clear();
             fail(shown_, "it cannot be written: " + errorText(error));
+            return;
         }
+        sha_.emplace();
     }
 
     void data(const char* bytes, std::size_t size) override {
         if (handle_ == nullptr) {
             return;
         }
+        sha_->update(bytes, size);
         while (size > 0) {
             DWORD written = 0;
             const DWORD want = static_cast<DWORD>(std::min<std::size_t>(size, 1u << 30));
@@ -147,6 +156,12 @@ public:
         }
         const FILETIME time = fileTime(current_.mtime, current_.mtimeTicks);
         SetFileTime(handle_, nullptr, nullptr, &time);
+        // Before it takes the place of a file that is there
+        if (const std::string problem = check(); !problem.empty()) {
+            abandon();
+            fail(shown_, problem);
+            return;
+        }
         if (exists_) {
             // A read-only file would refuse to be replaced
             SetFileAttributesW(target_.c_str(), FILE_ATTRIBUTE_NORMAL);
@@ -163,6 +178,7 @@ public:
         CloseHandle(handle_);
         handle_ = nullptr;
         ++report_.files;
+        ++report_.verified;
         report_.bytes += current_.size;
     }
 
@@ -173,6 +189,45 @@ private:
             report_.failed.push_back({path, message});
         }
         logLine("Not restored " + path + ": " + message);
+    }
+
+    // Reads the written file back from the disk, past Windows' cache, and compares it with what came from the server.
+    // Answers what is wrong, or nothing.
+    std::string check() {
+        constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        HANDLE opened = ReOpenFile(handle_, GENERIC_READ, share, FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN);
+        if (opened == INVALID_HANDLE_VALUE) {
+            // A file system that only reads through the cache
+            opened = ReOpenFile(handle_, GENERIC_READ, share, FILE_FLAG_SEQUENTIAL_SCAN);
+        }
+        if (opened == INVALID_HANDLE_VALUE) {
+            return "it cannot be read back to check it: " + errorText(GetLastError());
+        }
+        const std::unique_ptr<void, decltype(&CloseHandle)> file(opened, &CloseHandle);
+        if (!buffer_) {
+            buffer_.reset(VirtualAlloc(nullptr, CHECK_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            if (!buffer_) {
+                throw std::runtime_error("no memory to check the files with");
+            }
+        }
+        Sha256 found;
+        std::uint64_t size = 0;
+        while (size < current_.size) {
+            DWORD read = 0;
+            if (!ReadFile(file.get(), buffer_.get(), CHECK_BYTES, &read, nullptr)) {
+                return "it cannot be read back to check it: " + errorText(GetLastError());
+            }
+            if (read == 0) {
+                break;
+            }
+            found.update(static_cast<const char*>(buffer_.get()), read);
+            size += read;
+            whileChecking_();
+        }
+        if (size != current_.size || found.hex() != sha_->hex()) {
+            return "what the disk holds differs from the backup (SHA-256)";
+        }
+        return {};
     }
 
     // Closes and removes a file that is not whole.
@@ -196,6 +251,12 @@ private:
 
     const RestoreOrder& order_;
     RestoreReport& report_;
+    std::function<void()> whileChecking_;
+    std::optional<Sha256> sha_; // of the current file, as it came
+    struct FreePages {
+        void operator()(void* pages) const { VirtualFree(pages, 0, MEM_RELEASE); }
+    };
+    std::unique_ptr<void, FreePages> buffer_; // whole pages, as reading past the cache needs
     tar::Entry current_;
     std::wstring path_;
     std::wstring target_; // path_ at its place on the disk
@@ -203,6 +264,8 @@ private:
     std::wstring lastPlace_;
     std::string shown_;
     bool exists_ = false;
+
+protected: // for the test
     HANDLE handle_ = nullptr;
 };
 
@@ -270,15 +333,27 @@ void runRestoreOrder(const HttpsClient& client, const Identity& identity, const 
     enablePrivileges();
     RestoreReport report;
     try {
-        Writer writer(order, report);
+        std::uint64_t offset = 0;
+        ULONGLONG lastFetch = GetTickCount64();
+        // The server gives up on an agent that asks for nothing for minutes: while a large file is checked, the part it
+        // ended in is asked for again. That also tells when the restore was stopped.
+        Writer writer(order, report, [&] {
+            if (WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
+                throw ServiceStopping("the agent's service was stopped during the restore");
+            }
+            if (GetTickCount64() - lastFetch > SIGN_OF_LIFE_MS) {
+                fetch(client, identity, order, offset, stopEvent);
+                lastFetch = GetTickCount64();
+            }
+        });
         tar::Reader reader(writer);
         Sha256 sha;
-        std::uint64_t offset = 0;
         while (offset < order.size) {
             if (WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
                 throw ServiceStopping("the agent's service was stopped during the restore");
             }
             const std::string part = fetch(client, identity, order, offset, stopEvent);
+            lastFetch = GetTickCount64();
             sha.update(part.data(), part.size());
             reader.feed(part.data(), part.size());
             offset += part.size();
@@ -288,7 +363,7 @@ void runRestoreOrder(const HttpsClient& client, const Identity& identity, const 
                                      "files written so far are whole, the rest was not restored");
         }
         report.completed = true;
-        logLine("Restore " + order.id + " done: " + std::to_string(report.files) + " files, " +
+        logLine("Restore " + order.id + " done: " + std::to_string(report.files) + " files written and checked, " +
                 std::to_string(report.existingCount) + " left as they were, " + std::to_string(report.failedCount) +
                 " not written.");
     } catch (const OrderCancelled& error) {
