@@ -7,6 +7,7 @@
 #include "protocol.h"
 #include "windows_util.h"
 
+#include <sddl.h>
 #include <wincrypt.h>
 
 #include <stdexcept>
@@ -145,6 +146,20 @@ Settings loadSettings() {
     return settings;
 }
 
+void protectSettings() {
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)", SDDL_REVISION_1,
+                                                              &descriptor, nullptr)) {
+        return;
+    }
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETTINGS_KEY, 0, WRITE_DAC | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
+        RegSetKeySecurity(key, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+        RegCloseKey(key);
+    }
+    LocalFree(descriptor);
+}
+
 void saveSettings(const Settings& settings) {
     HKEY key = nullptr;
     const LSTATUS status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS_KEY, 0, nullptr, 0,
@@ -153,6 +168,7 @@ void saveSettings(const Settings& settings) {
         throw std::runtime_error("cannot open the agent's settings (run as an Administrator): " +
                                  errorText(static_cast<DWORD>(status)));
     }
+    protectSettings();
     try {
         if (!settings.serverUrl.empty()) {
             writeValue(key, L"Server", settings.serverUrl);

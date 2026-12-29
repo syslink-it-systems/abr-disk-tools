@@ -166,7 +166,10 @@ constexpr int MAX_POLL_SECONDS = 3600;
 constexpr int DEFAULT_POLL_SECONDS = 30;
 
 // POST /agent/v1/register
-std::string registerBody(const std::string& token, const Machine& machine);
+// previousId and previousKeyDigest: the identity the agent has, if any, and the SHA-256 of its key. The server gives a machine that is online to another
+// sign-up only when it proves that it is the same agent. The key itself does not go out: the server may be another one.
+std::string registerBody(const std::string& token, const Machine& machine, const std::string& previousId = {},
+                         const std::string& previousKeyDigest = {});
 // POST /agent/v1/heartbeat. The agent's ID and key travel in the body, so that they are sent only after the
 // server's certificate has been checked (see https.cpp).
 std::string heartbeatBody(const std::string& agentId, const std::string& agentKey, const Machine& machine);

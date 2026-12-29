@@ -11,6 +11,7 @@
 #include "protocol.h"
 #include "server_follow.h"
 #include "settings.h"
+#include "sha256.h"
 #include "windows_util.h"
 
 #include <algorithm>
@@ -57,7 +58,16 @@ std::optional<Identity> ensureIdentity(const Machine& machine) {
         return std::nullopt;
     }
     const HttpsClient client(settings.serverUrl, settings.thumbprint);
-    const HttpResponse response = client.postJson("/agent/v1/register", registerBody(settings.token, machine));
+    std::string previousId;
+    std::string previousKeyDigest;
+    if (const auto previous = loadIdentity()) {
+        Sha256 digest;
+        digest.update(previous->agentKey.data(), previous->agentKey.size());
+        previousId = previous->agentId;
+        previousKeyDigest = digest.hex();
+    }
+    const HttpResponse response =
+        client.postJson("/agent/v1/register", registerBody(settings.token, machine, previousId, previousKeyDigest));
     if (response.status != 200) {
         logLine("Sign-up at " + settings.serverUrl + " refused (HTTP " + std::to_string(response.status) +
                 "): " + errorMessage(response.body));

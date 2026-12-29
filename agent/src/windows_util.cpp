@@ -3,12 +3,14 @@
 
 #include "windows_util.h"
 
-#include <aclapi.h>
+#include "safe_path.h"
+
 #include <sddl.h>
 #include <shlobj.h>
 
 #include <cstdio>
 #include <mutex>
+#include <stdexcept>
 
 namespace abr::agent {
 
@@ -18,40 +20,42 @@ constexpr ULONGLONG MAX_LOG_BYTES = 5ull << 20;
 // Protected (no inherited entries), full control for SYSTEM and the Administrators, inherited by what is inside.
 constexpr wchar_t DATA_FOLDER_SDDL[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
+// The folder above it: everyone may look, but only SYSTEM and the Administrators put something there. %ProgramData% would
+// pass on that every user may.
+constexpr wchar_t VENDOR_FOLDER_SDDL[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+
 bool g_console = false;
 std::mutex g_logMutex;
 
-void createProtectedFolder(const std::wstring& path) {
+// Makes a folder with that access, or gives it to the one there. A folder that an ordinary user made, with whatever is in
+// it, or a link is put aside first: what is in the agent's folder decides which server it obeys.
+void createProtectedFolder(const std::wstring& path, const wchar_t* sddl) {
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(DATA_FOLDER_SDDL, SDDL_REVISION_1, &descriptor, nullptr)) {
-        return;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, nullptr)) {
+        throw std::runtime_error("cannot protect " + narrow(path) + ": " + errorText(GetLastError()));
     }
     SECURITY_ATTRIBUTES attributes{sizeof attributes, descriptor, FALSE};
-    if (!CreateDirectoryW(path.c_str(), &attributes) && GetLastError() == ERROR_ALREADY_EXISTS) {
-        // An existing folder is brought back to the same access, in case it was made by hand.
-        SetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+    bool ready = false;
+    DWORD error = ERROR_SUCCESS;
+    // More than once: a user could make the folder again in between
+    for (int attempt = 0; attempt < 5 && !ready; ++attempt) {
+        if (CreateDirectoryW(path.c_str(), &attributes)) {
+            ready = true;
+        } else if ((error = GetLastError()) != ERROR_ALREADY_EXISTS) {
+            break;
+        } else if (isTrustedFolder(path)) {
+            ready = SetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                     descriptor) != FALSE;
+            error = ready ? ERROR_SUCCESS : GetLastError();
+        } else if (!MoveFileExW(path.c_str(), (path + L".untrusted-" + std::to_wstring(GetTickCount64())).c_str(), 0)) {
+            error = GetLastError();
+        }
     }
     LocalFree(descriptor);
-}
-
-// Whether SYSTEM or the Administrators own a folder that is a folder itself, not a link to one. Everyone may make folders
-// in %ProgramData%, so another owner may have put anything there.
-bool isTrustedFolder(const std::wstring& path) {
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
-        (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
-        return false;
+    if (!ready || !isTrustedFolder(path)) {
+        throw std::runtime_error("the folder " + narrow(path) + " cannot be made safe (" + errorText(error) +
+                                 "). It was not made by the agent or an Administrator: remove it, then start the agent.");
     }
-    PSID owner = nullptr;
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
-                              &descriptor) != ERROR_SUCCESS) {
-        return false;
-    }
-    const bool trusted =
-        IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid);
-    LocalFree(descriptor);
-    return trusted;
 }
 
 // Makes the data folder of an agent before 1.6.0 the data folder, with the identity and the log in it. False when there
@@ -125,13 +129,13 @@ std::wstring dataFolder() {
         }
         CoTaskMemFree(programData);
         const std::wstring vendor = base + L"\\SYS-PROTECT";
-        CreateDirectoryW(vendor.c_str(), nullptr);
+        createProtectedFolder(vendor, VENDOR_FOLDER_SDDL);
         const std::wstring agent = vendor + L"\\Agent";
         if (!takeOverOldFolder(base, agent)) {
             // Used where it is until the next start: a new folder would sign the machine off.
             return base + L"\\AltaStor\\Agent";
         }
-        createProtectedFolder(agent);
+        createProtectedFolder(agent, DATA_FOLDER_SDDL);
         return agent;
     }();
     return folder;
