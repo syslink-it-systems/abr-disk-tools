@@ -35,7 +35,7 @@ vmdk-tool/, vhdx-tool/, nbd-tool/
 nbdkit-plugin/  nbdkit-abr-plugin, which serves a chain read-only over NBD
                 for Proxmox VE restores
 abr-backup-lib/ the .abr format and its file and S3 storage, the backuplib
-                library (submodule, AltaStor/abr-backup-lib)
+                library (submodule, syslink-it-systems/abr-backup-lib)
 abr-disk-lib/   the disk backends behind IDiskReader/IDiskWriter (submodule,
                 AltaStor/abr-disk-lib)
 cmake/          target and toolchain selection, the tool mechanism

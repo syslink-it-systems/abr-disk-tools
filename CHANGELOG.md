@@ -43,6 +43,8 @@ cherry-pick.
   - Only SYSTEM and the Administrators may read the agent's registry key, which holds the registration token until the
     agent has signed up.
 - The agent shows a server at which it signs up again that it is the same agent, without sending its key.
+- Reading a damaged or forged backup no longer reaches beyond the memory of its chunk: an index whose records do not fit
+  the backup is refused. The `abr-backup-lib` submodule comes from the repository of this fork.
 
 ### Added
 
