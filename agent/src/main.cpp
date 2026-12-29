@@ -62,6 +62,13 @@ void WINAPI serviceMain(DWORD, LPWSTR*) {
         reportServiceStatus(SERVICE_STOPPED, GetLastError());
         return;
     }
+    try {
+        dataFolder(); // without it the agent has no log to say why it does nothing
+        protectSettings();
+    } catch (const std::exception&) {
+        reportServiceStatus(SERVICE_STOPPED, ERROR_ACCESS_DENIED);
+        return;
+    }
     reportServiceStatus(SERVICE_RUNNING);
     runAgent(g_stopEvent);
     CloseHandle(g_stopEvent);

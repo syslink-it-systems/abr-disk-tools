@@ -51,10 +51,15 @@ std::optional<json::Value> tryParse(const std::string& body) {
 
 } // namespace
 
-std::string registerBody(const std::string& token, const Machine& machine) {
+std::string registerBody(const std::string& token, const Machine& machine, const std::string& previousId,
+                         const std::string& previousKeyDigest) {
     json::Object body = machineMembers(machine);
     body["token"] = token;
     body["machine_id"] = machine.machineId;
+    if (!previousId.empty() && !previousKeyDigest.empty()) {
+        body["previous_agent_id"] = previousId;
+        body["previous_key_digest"] = previousKeyDigest;
+    }
     return json::write(json::Value(std::move(body)));
 }
 

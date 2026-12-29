@@ -43,6 +43,8 @@ class Server:
         self.orders: list[dict] = []
         self.parts: list[bytes] = []
         self.finished: asyncio.Future = asyncio.get_running_loop().create_future()
+        self.archive = b""
+        self.restored: asyncio.Future = asyncio.get_running_loop().create_future()
 
     def app(self) -> web.Application:
         app = web.Application(client_max_size=64 << 20)
@@ -51,6 +53,8 @@ class Server:
             web.get("/agent/v1/channel", self.open_channel), web.get("/agent/v1/tunnel", self.open_tunnel),
             web.post("/agent/v1/orders/o1/parts", self.part), web.post("/agent/v1/orders/o1/progress", self.progress),
             web.post("/agent/v1/orders/o1/finish", self.finish),
+            web.post("/agent/v1/restores/r1/data", self.restore_data),
+            web.post("/agent/v1/restores/r1/finish", self.restore_finish),
         ])
         return app
 
@@ -96,6 +100,14 @@ class Server:
 
     async def finish(self, request: web.Request) -> web.Response:
         self.finished.set_result(await request.json())
+        return web.json_response({"state": "finished"})
+
+    async def restore_data(self, request: web.Request) -> web.Response:
+        offset = (await request.json())["offset"]
+        return web.Response(body=self.archive[offset:offset + 65536])
+
+    async def restore_finish(self, request: web.Request) -> web.Response:
+        self.restored.set_result(await request.json())
         return web.json_response({"state": "finished"})
 
     async def ask(self, op: str, **arguments: object) -> dict:
@@ -214,6 +226,51 @@ async def checks(server: Server, folder: Path, source: Path) -> None:
     assert (await server.ask("browse", path=f"\\\\{host}\\{SHARE}", **me))["ok"], "after an interruption"
 
 
+async def restore_checks(server: Server, folder: Path) -> None:
+    """A restore into folders that an ordinary user of the machine turned into links does not leave them."""
+    home, victim, moved = folder / "home", folder / "victim", folder / "moved"
+    for made in (home / "plain", victim, moved):
+        made.mkdir(parents=True)
+    run("cmd", "/c", "mklink", "/J", str(home / "users"), str(victim))
+    run("icacls", str(home / "users"), "/setowner", USER, "/L")
+    # An Administrator's own link, which nobody else can change
+    run("cmd", "/c", "mklink", "/J", str(home / "admins"), str(moved))
+    run("icacls", str(home / "admins"), "/inheritance:r", "/grant", "*S-1-5-32-544:F", "/grant", "*S-1-5-18:F", "/L")
+    run("icacls", str(home / "admins"), "/setowner", "*S-1-5-32-544", "/L")
+    # An Administrator's link that users can change
+    run("cmd", "/c", "mklink", "/J", str(home / "open"), str(victim))
+    run("icacls", str(home / "open"), "/setowner", "*S-1-5-32-544", "/L")
+    run("icacls", str(home / "open"), "/grant", f"{USER}:M", "/L")
+    readonly = home / "plain" / "old.txt"
+    readonly.write_text("old")
+    readonly.chmod(0o444)
+    (home / "plain" / "new.txt.abr-restore").write_text("in the way")
+
+    names = {
+        "plain/old.txt": b"replaced", "plain/new.txt": b"new", "plain/sub/Größe/deep.txt": b"deep",
+        "admins/kept.txt": b"kept", "users/evil.txt": b"evil", "users/sub/evil.txt": b"evil", "open/evil.txt": b"evil",
+    }
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for name, data in names.items():
+            entry = tarfile.TarInfo(str(home / name).replace("\\", "/").replace(":", "", 1))
+            entry.size = len(data)
+            tar.addfile(entry, io.BytesIO(data))
+    server.archive = archive.getvalue()
+    server.orders.append({
+        "id": "r1", "type": "file-restore", "size": len(server.archive), "part_bytes": 65536, "overwrite": True,
+        "sha256": hashlib.sha256(server.archive).hexdigest(), "target_folder": "",
+    })
+    report = await asyncio.wait_for(server.restored, 60)
+    print("restore:", report)
+    assert report["status"] == "completed" and report["files"] == 4 and report["failed_count"] == 3, report
+    assert not list(victim.iterdir()), "nothing is written through a user's link"
+    assert (moved / "kept.txt").read_bytes() == b"kept", "an Administrator's link is followed"
+    for name in ("plain/old.txt", "plain/new.txt", "plain/sub/Größe/deep.txt"):
+        assert (home / name).read_bytes() == names[name], name
+    assert not list(home.glob("plain/*.abr-restore")), "no temporary files stay"
+
+
 async def main(agent: str) -> None:
     if not ctypes.windll.shell32.IsUserAnAdmin():
         raise SystemExit("Run this as an Administrator.")
@@ -240,6 +297,8 @@ async def main(agent: str) -> None:
             process = await asyncio.create_subprocess_exec(agent, "run", env=environment)
             await asyncio.wait_for(server.connected.wait(), 60)
             await checks(server, Path(shared), source)
+            with tempfile.TemporaryDirectory() as links:
+                await restore_checks(server, Path(links).resolve())
         finally:
             if process is not None:
                 process.kill()

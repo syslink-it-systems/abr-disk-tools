@@ -76,3 +76,23 @@ Invoke-Installer "/i `"$plain`"" "$env:RUNNER_TEMP\foreign.log"
 Assert-TakenOver $false "a user's folder"
 Invoke-Installer "/x `"$plain`"" "$env:RUNNER_TEMP\foreign.log"
 Write-Host "a user's folder of the old name is left alone"
+
+# A folder of the new name that a user made before the installation: put aside, with the identity left in it
+Remove-Item "$env:ProgramData\SYS-PROTECT" -Recurse -Force
+New-Item $newData -ItemType Directory -Force | Out-Null
+Set-Content "$newData\state.json" '{"mark":"old"}'
+icacls "$env:ProgramData\SYS-PROTECT" /setowner "*S-1-5-32-545" /T | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls ended with $LASTEXITCODE" }
+Invoke-Installer "/i `"$plain`" SERVER=https://127.0.0.1:9 TOKEN=abrt_test" "$env:RUNNER_TEMP\planted.log"
+Assert-TakenOver $false "a planted folder"
+if (-not (Test-Path "$env:ProgramData\SYS-PROTECT.untrusted-*\Agent\state.json")) { throw "the planted folder is gone" }
+$users = "BUILTIN\Users", "Everyone", "NT AUTHORITY\Authenticated Users"
+$readers = (Get-Acl HKLM:\SOFTWARE\SYS-PROTECT\Agent).Access.IdentityReference.Value
+if ($readers | Where-Object { $_ -in $users }) { throw "users can read the token: $readers" }
+$writers = (Get-Acl "$env:ProgramData\SYS-PROTECT").Access | Where-Object { $_.IdentityReference.Value -in $users } |
+    Where-Object { $_.FileSystemRights.ToString() -match "Write|Create|Append|Modify|Full" }
+if ($writers) { throw "users can write to the vendor folder" }
+$command = (Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\SysProtectAgent).ImagePath
+if (-not $command.StartsWith('"')) { throw "the service's path is not in quotes: $command" }
+Invoke-Installer "/x `"$plain`"" "$env:RUNNER_TEMP\planted.log"
+Write-Host "a planted folder is put aside, and the token is not readable for users"

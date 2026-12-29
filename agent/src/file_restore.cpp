@@ -3,6 +3,7 @@
 
 #include "file_restore.h"
 
+#include "safe_path.h"
 #include "sha256.h"
 #include "tar.h"
 #include "windows_util.h"
@@ -26,10 +27,6 @@ struct OrderCancelled : std::runtime_error {
 struct ServiceStopping : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
-
-std::wstring longPath(const std::wstring& path) {
-    return L"\\\\?\\" + path;
-}
 
 FILETIME fileTime(std::int64_t unixSeconds, std::uint32_t ticks) {
     ULARGE_INTEGER value;
@@ -56,26 +53,9 @@ void enablePrivileges() {
     CloseHandle(token);
 }
 
-// Makes a folder and the folders above it; answers the error, or 0.
-DWORD ensureFolder(const std::wstring& path) {
-    // C:\a\b: from the first backslash after the drive on
-    for (std::size_t at = path.find(L'\\', 3); ; at = path.find(L'\\', at + 1)) {
-        const std::wstring part = at == std::wstring::npos ? path : path.substr(0, at);
-        if (part.size() > 3 && !CreateDirectoryW(longPath(part).c_str(), nullptr)) {
-            const DWORD error = GetLastError();
-            if (error != ERROR_ALREADY_EXISTS) {
-                return error;
-            }
-        }
-        if (at == std::wstring::npos) {
-            return 0;
-        }
-    }
-}
-
+// The folder a path is in, with the backslash of a drive's root.
 std::wstring parentOf(const std::wstring& path) {
-    const std::size_t slash = path.find_last_of(L'\\');
-    return slash == std::wstring::npos ? path : path.substr(0, std::max<std::size_t>(slash, 3));
+    return path.substr(0, std::max<std::size_t>(path.find_last_of(L'\\'), 3));
 }
 
 // Writes the archive's entries to the disk as they come.
@@ -94,10 +74,11 @@ public:
         path_ = widen(*target);
         shown_ = *target;
         if (entry.type == '5') {
-            if (const DWORD error = ensureFolder(path_)) {
-                fail(shown_, "the folder cannot be made: " + errorText(error));
-            } else {
+            try {
+                placeOfFolder(path_);
                 ++report_.folders;
+            } catch (const std::runtime_error& error) {
+                fail(shown_, std::string("the folder cannot be made: ") + error.what());
             }
             return;
         }
@@ -105,7 +86,16 @@ public:
             fail(shown_, "a link or a device, which a restore leaves out");
             return;
         }
-        const DWORD attributes = GetFileAttributesW(longPath(path_).c_str());
+        std::wstring place;
+        try {
+            place = placeOf(parentOf(path_));
+        } catch (const std::runtime_error& error) {
+            fail(shown_, std::string("its folder cannot be used: ") + error.what());
+            return;
+        }
+        const std::wstring name = path_.substr(path_.find_last_of(L'\\') + 1);
+        target_ = place + L"\\" + name;
+        const DWORD attributes = GetFileAttributesW(target_.c_str());
         exists_ = attributes != INVALID_FILE_ATTRIBUTES;
         if (exists_ && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
             fail(shown_, "a folder of that name is there");
@@ -118,16 +108,17 @@ public:
             }
             return;
         }
-        if (const DWORD error = ensureFolder(parentOf(path_))) {
-            fail(shown_, "its folder cannot be made: " + errorText(error));
+        try {
+            handle_ = createFileIn(place, name + TEMPORARY_SUFFIX);
+        } catch (const UnsafePath& error) {
+            lastFolder_.clear();
+            fail(shown_, error.what());
             return;
         }
-        temporary_ = path_ + TEMPORARY_SUFFIX;
-        handle_ = CreateFileW(longPath(temporary_).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
         if (handle_ == INVALID_HANDLE_VALUE) {
             const DWORD error = GetLastError();
             handle_ = nullptr;
+            lastFolder_.clear();
             fail(shown_, "it cannot be written: " + errorText(error));
         }
     }
@@ -156,23 +147,21 @@ public:
         }
         const FILETIME time = fileTime(current_.mtime, current_.mtimeTicks);
         SetFileTime(handle_, nullptr, nullptr, &time);
-        CloseHandle(handle_);
-        handle_ = nullptr;
         if (exists_) {
             // A read-only file would refuse to be replaced
-            SetFileAttributesW(longPath(path_).c_str(), FILE_ATTRIBUTE_NORMAL);
+            SetFileAttributesW(target_.c_str(), FILE_ATTRIBUTE_NORMAL);
         }
-        if (!MoveFileExW(longPath(temporary_).c_str(), longPath(path_).c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        // Through the open file, which keeps the folders above it as they were checked
+        if (!renameOpenFile(handle_, target_)) {
             const DWORD error = GetLastError();
-            DeleteFileW(longPath(temporary_).c_str());
-            temporary_.clear();
+            abandon();
             fail(shown_, error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED
                              ? "the file there is in use by another program: " + errorText(error)
                              : "it cannot be put in place: " + errorText(error));
             return;
         }
-        temporary_.clear();
+        CloseHandle(handle_);
+        handle_ = nullptr;
         ++report_.files;
         report_.bytes += current_.size;
     }
@@ -189,20 +178,29 @@ private:
     // Closes and removes a file that is not whole.
     void abandon() {
         if (handle_ != nullptr) {
+            deleteOpenFile(handle_);
             CloseHandle(handle_);
             handle_ = nullptr;
         }
-        if (!temporary_.empty()) {
-            DeleteFileW(longPath(temporary_).c_str());
-            temporary_.clear();
+    }
+
+    // The files of a folder come one after the other. A place that has changed since shows when a file is made there.
+    const std::wstring& placeOf(const std::wstring& folder) {
+        if (lastFolder_.empty() || lastFolder_ != folder) {
+            lastFolder_.clear();
+            lastPlace_ = placeOfFolder(folder);
+            lastFolder_ = folder;
         }
+        return lastPlace_;
     }
 
     const RestoreOrder& order_;
     RestoreReport& report_;
     tar::Entry current_;
     std::wstring path_;
-    std::wstring temporary_;
+    std::wstring target_; // path_ at its place on the disk
+    std::wstring lastFolder_;
+    std::wstring lastPlace_;
     std::string shown_;
     bool exists_ = false;
     HANDLE handle_ = nullptr;

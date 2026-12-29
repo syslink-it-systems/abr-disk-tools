@@ -48,6 +48,8 @@ struct Identity {
 Settings loadSettings();
 // Writes the settings given; an empty field is left as it is.
 void saveSettings(const Settings& settings);
+// Lets only SYSTEM and the Administrators read the settings: the token signs up any machine until it expires.
+void protectSettings();
 void forgetToken();
 
 std::optional<Identity> loadIdentity();

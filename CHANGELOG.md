@@ -20,7 +20,7 @@ cherry-pick.
   nbdkit plugin, as the product name of the Windows programs, and in the Windows
   agent and its installer. Folders such as
   `%ProgramData%\AltaStor\vddk` keep their names.
-- The Windows agent 1.6.0 is named SYS-PROTECT throughout: the program `sys-protect-agent.exe` in
+- The Windows agent is, from 1.6.0 on, named SYS-PROTECT throughout: the program `sys-protect-agent.exe` in
   `C:\Program Files\SYS-PROTECT\Agent`, the service `SysProtectAgent`, the installer `sys-protect-agent.msi`, the registry
   key `HKLM\SOFTWARE\SYS-PROTECT\Agent` and the data and log in `%ProgramData%\SYS-PROTECT\Agent`. Installed over an
   older agent, `abr-agent`, it replaces it and the machine stays signed up. A group policy that sets the server's address
@@ -32,6 +32,17 @@ cherry-pick.
 - `abr-agent` 1.3.1 installs its license, its notices and those of the
   third-party software in it beside the program. Its installer names SYS-PROTECT
   as the publisher; the program keeps the copyright of Norvitex OÜ.
+
+### Security
+
+- The Windows agent 1.6.1 closes ways by which an ordinary user of the machine could have gained its administrator rights:
+  - A data folder in `%ProgramData%` that such a user made before the agent was installed is put aside. The agent took it
+    for its own, with the server named in it.
+  - A restore does not write through a folder that such a user turned into a link, or can turn into one, and says so in its
+    report. Links that only Administrators can change are followed as before.
+  - Only SYSTEM and the Administrators may read the agent's registry key, which holds the registration token until the
+    agent has signed up.
+- The agent shows a server at which it signs up again that it is the same agent, without sending its key.
 
 ### Added
 
@@ -293,6 +304,17 @@ cherry-pick.
 Both tools restore a chain of backups in one run, copy incrementals, hold a backup under Object Lock until a date and
 read their secrets from standard input.
 
+### Security
+
+- The Windows agent 1.6.1 closes ways by which an ordinary user of the machine could have gained its administrator rights:
+  - A data folder in `%ProgramData%` that such a user made before the agent was installed is put aside. The agent took it
+    for its own, with the server named in it.
+  - A restore does not write through a folder that such a user turned into a link, or can turn into one, and says so in its
+    report. Links that only Administrators can change are followed as before.
+  - Only SYSTEM and the Administrators may read the agent's registry key, which holds the registration token until the
+    agent has signed up.
+- The agent shows a server at which it signs up again that it is the same agent, without sending its key.
+
 ### Added
 
 - `abr-vmdk-tool --api soap`: VMware disks over the vSphere SOAP API and HTTPS,
@@ -399,6 +421,17 @@ read their secrets from standard input.
 
 Three changes from `main`, cherry-picked onto `v26.09.x`.
 
+### Security
+
+- The Windows agent 1.6.1 closes ways by which an ordinary user of the machine could have gained its administrator rights:
+  - A data folder in `%ProgramData%` that such a user made before the agent was installed is put aside. The agent took it
+    for its own, with the server named in it.
+  - A restore does not write through a folder that such a user turned into a link, or can turn into one, and says so in its
+    report. Links that only Administrators can change are followed as before.
+  - Only SYSTEM and the Administrators may read the agent's registry key, which holds the registration token until the
+    agent has signed up.
+- The agent shows a server at which it signs up again that it is the same agent, without sending its key.
+
 ### Added
 
 - `ABR_VERSION`, numeric with up to four parts of 0..65535, sets the project
@@ -445,6 +478,17 @@ Both have the same commands (`backup`, `restore`, `copy`, `list`, `info`,
 `verify`, `remove`, `retention`, `meta_save`, `meta_load`), the same options
 apart from their hypervisor's own, the same `--json` results, and read and
 write the same `.abr` repositories on file and S3 storage.
+
+### Security
+
+- The Windows agent 1.6.1 closes ways by which an ordinary user of the machine could have gained its administrator rights:
+  - A data folder in `%ProgramData%` that such a user made before the agent was installed is put aside. The agent took it
+    for its own, with the server named in it.
+  - A restore does not write through a folder that such a user turned into a link, or can turn into one, and says so in its
+    report. Links that only Administrators can change are followed as before.
+  - Only SYSTEM and the Administrators may read the agent's registry key, which holds the registration token until the
+    agent has signed up.
+- The agent shows a server at which it signs up again that it is the same agent, without sending its key.
 
 ### Added
 

@@ -22,7 +22,8 @@ std::string narrow(const std::wstring& text);
 std::string errorText(DWORD error);
 
 // %ProgramData%\SYS-PROTECT\Agent, created on first use with access for SYSTEM and the Administrators only. The folder of
-// an agent before 1.6.0, %ProgramData%\AltaStor\Agent, becomes it, so that the machine stays signed up.
+// an agent before 1.6.0, %ProgramData%\AltaStor\Agent, becomes it, so that the machine stays signed up. Throws
+// when an ordinary user's folder is there and cannot be put aside.
 std::wstring dataFolder();
 
 // Appends a line, with its time, to agent.log in the data folder (kept under 5 MiB, one older file beside it),

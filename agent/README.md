@@ -150,6 +150,7 @@ server, makes an account and a share, and has the agent list the share, connect 
 | `src/file_backup.cpp` | a file-backup order: the walk, the reading, the parts |
 | `src/base_index.cpp` | what an earlier backup held, and what is gone since, on any system |
 | `src/file_restore.cpp` | a restore order: the parts, the files written in place |
+| `src/safe_path.cpp` | folders and links that an ordinary user of the machine may have prepared |
 | `src/protocol.cpp`, `src/json.cpp` | the messages, on any system |
 | `src/tar.cpp`, `src/file_rules.cpp` | the archive's headers and reading, restore paths and the exclusions, on any system |
 | `installer/abr-agent.wxs` | the MSI |

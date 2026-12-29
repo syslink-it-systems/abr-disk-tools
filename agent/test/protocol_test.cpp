@@ -76,6 +76,10 @@ void bodiesCarryTheMachine() {
     check(registration.stringAt("token") == std::string("abrt_token"), "token");
     check(registration.stringAt("machine_id") == std::string("6f1c1a2e-0b7d-4a0e-9d55-5c3b2b0f0a11"), "machine_id");
     check(registration.stringAt("os_kind") == std::string("server"), "os_kind");
+    check(registration.find("previous_agent_id") == nullptr, "no identity before");
+    const auto again = json::parse(registerBody("abrt_token", sampleMachine(), "id-1", "ba78"));
+    check(again.stringAt("previous_agent_id") == std::string("id-1"), "previous_agent_id");
+    check(again.stringAt("previous_key_digest") == std::string("ba78"), "previous_key_digest");
     const auto& volumes = registration.find("volumes")->asArray();
     check(volumes.size() == 2, "two volumes");
     check(volumes[0].stringAt("label") == std::string("System \"boot\""), "label with quotes");
